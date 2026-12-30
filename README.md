@@ -24,7 +24,7 @@
 
 ## 当前缺口（按优先级）
 
-1. **Adreno 750 的 macOS 27.3 Metal 驱动不存在**（最大缺口）。`package-gpu/` 是 iOS 18 NativeMetal V2，sheng 的 NativeMetal 是 Adreno 740，两者都要为 macOS 27.3 重做。
+1. **GPU 需适配（非从零重写）**：内核侧 houji 和 sheng 都用 UniXNU 的 **Adreno740 内核框架**，houji 额外有 5 个 A750 适配补丁（`patches/drivers/Adreno740/*.patch`）+ `package-gpu/` 板级数字（GMU/DVFS/UBWC），需移植到 macOS 27.3 构建链；用户态 NativeMetal 需 macOS 27.3 版 A750 适配。详见 `docs/porting-plan.md`。
 2. **SM8650 的 macOS 27.3 内核补丁 series**：`patches/xnu-12377` 需从 sheng(SM8550) 对照 Kizashi3 的 `xnu-11417` houji 补丁移植。
 3. **`ShengPreflight` → `HoujiPreflight`**：SM8650 版预检组件不存在，需新建。
 4. **`fetch-sheng-dts.py` → `fetch-houji-dts.py`** 及 `build-gop-legacy-display-27.py` 的 DPU 10.0 适配。

@@ -15,3 +15,10 @@
 - 解决什么问题：把 macOS 27.3 配置框架装到 houji 板级资产上，抓出 SM8650/SM8550 关键差异（timebase 19.2MHz、Adreno750、DPU10.0）
 - 文件：board.toml / configs/houji_macos_defconfig / feeds.toml / dts/houji.dts / soc/sm8650 / drivers/ / package-gpu/ / README.md
 - 结果：配置框架+板级资产组装完成；仍不能直接构建（Adreno750 macOS 驱动、xnu-12377 SM8650 补丁、HoujiPreflight 缺失）
+
+## 2026-12-30T22:38:36+0800
+- 改了什么：fork uefi-houji；复核修正 board.toml archives（删 component:Adreno750 误写，改 build-houji-gpu.py 等 houji 构建脚本）；新建 docs/porting-plan.md 补丁移植清单；修正 README GPU 表述
+- 对照什么：Kizashi3 build-houji-gpu.py 源码注释（Adreno740+A750 补丁）；xnu-11417/xnu-12377 两个 series
+- 解决什么问题：纠正"Adreno750 macOS 驱动从零不存在"的误判；厘清补丁移植范围（houji 板级补丁 11417→12377，非通用 native 补丁）
+- 文件：board.toml / README.md / docs/porting-plan.md
+- 结果：GPU 缺口由"重写"降级为"移植 A750 补丁+板级数字"；补丁清单落档
