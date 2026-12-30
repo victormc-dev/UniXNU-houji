@@ -37,3 +37,10 @@
 - 文件：patches/xnu-12377/zzyj-houji-pmap-batch-wimg-civac.patch / patches/xnu-12377/series
 - 结果：7 补丁全量顺序 apply --check 全绿
 - 待办（复核判定，不在本轮盲移植）：houji-source-storage-hook 需对照 sheng macOS 27.3 的 source-storage-runtime 机制（iOS18 的 native_source_storage_start hook 与 native_mobile_graphics_load_probe 在 12377 不存在）；houji-shared-region-slide-clamp/houji-video-console/houji-p3x-power-sched-storage 为非 boot 阻塞项，留待外设/显示阶段评估
+
+## 2026-12-30T23:20:15+0800
+- 改了什么：复核 GPU 补丁应用目标（拉取主仓库 drivers/Adreno740 submodule@9bf91609），修正 houji-ios18-no-gpu-role 禁用理由、标注 0001 补丁版本告警
+- 对照什么：UniXNU/Adreno740 submodule 实际源码（NativeAdrenoUserClient.cpp 确实引用 task_get_gpu_role/PRIO_DARWIN_GPU_*）；sheng patches 无 gpu-role 补丁；xnu-12377 bsd/conf/MASTER export 列表
+- 解决什么问题：发现并修正两处复核错误——①禁用理由原写"12377 符号存在"不准确，实为"sheng 无此补丁 + macOS 27.3 用内核 compile records 编译"，resource_private.h 仍在非 export 列表，最终以真机构建为准；②318KB 0001 补丁与 Adreno740 upstream HEAD 版本漂移（NativeAdrenoABI.h:13 apply 失败），其余 5 个补丁 apply 通过
+- 文件：patches/drivers/Adreno740/README.md
+- 结果：GPU 补丁结论修正落档；0001 补丁"已合入/需重生成"留待 GPU 构建阶段对照 upstream 判定，不盲删
