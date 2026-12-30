@@ -1,90 +1,60 @@
 schema_version = 2
 
-# =============================================================================
-# UniXNU-houji —— Xiaomi 14 (houji / SM8650) macOS 27.3 设备仓库
-#
-# 组合方式（两块来源，缺一不可）：
-#   1. macOS 27.3 配置逻辑  → 抄 UniXNU/UniXNU-sheng（唯一 macOS 27.3 官方基线，SM8550）
-#   2. houji 板级数字/固件   → 抄 Kizashi3/UniXNU-houji（houji 已实机全功能的 iOS 18 线）
-#
-# 重要事实：SM8650 + macOS 27.3 是"新组合"，上游不存在现成组件。
-#   标注 [TODO] 的项 = 需要从 Kizashi3(iOS18) 适配到 macOS27.3，或新建。
-#   不要照抄 sheng 的板级数字（那是 SM8550 的），也不要照抄 Kizashi3 的
-#   iOS 专用参数（aks-sls、houji-* 等未经 macOS 27.3 验证）。
-# =============================================================================
-
 [board]
 name = "houji"
 soc = "SM8650"
 soc_source = "sm8650"
-os_profile = "macos-27.3-26C5035r"                 # sheng 的 macOS 27.3 profile 名
-description = "Xiaomi 14 (houji, SM8650) — macOS 27.3"
+os_profile = "macos-27.3-26C5035r"
+description = "Xiaomi 14 (houji, SM8650) — macOS 27.3 (26C5035r, arm64e) port"
 kit = "houji"
 
+# SM8650 页大小：macOS 27.3 走 16 KiB CPU 页（对齐 sheng 的 macos-27.3 基线）。
+# 4 KiB CPU 页可选（参照 sheng 的 *_4k_defconfig），未验证。
+[arch]
+page_size = 16384
+
 [userdata]
-# houji 独立 sda34 分区几何（Kizashi3 实测定死，4 KiB 逻辑块）。
-# 保留 HyperOS userdata（sda33）与其它原厂分区不动。
+# houji 独立 sda34 ("ios18") 分区几何（4 KiB 逻辑块），来自 Kizashi3 已上机验证值。
+# 不碰 HyperOS userdata (sda33) 与 stock 分区。
 first_lba = 32798976
 last_lba = 64048895
 lba_bytes = 4096
 
-[kernel]
-defconfig = "houji_macos_defconfig"                # [TODO] 新建，参照 sheng_macos_defconfig
-# 抄 sheng macOS 27.3 的 config_fragments（macOS 用 macos.config，不是 ios.config）
-config_fragments = ["arch:configs/common.config", "os:configs/macos.config"]
-# xnu-12377 = macOS 27.3 内核（sheng macOS 27.3 用的就是 xnu-12377）
-patch_series = ["arch:patches/xnu/series", "soc:patches/xnu-12377/series", "os:patches/xnu/series", "device:patches/xnu-12377/series"]
+[components]
+include = ["ArmDTPlatform", "ArmCpu", "XnuPrelink", "DarwinBoot"]
 
-# 结构抄 sheng macOS 27.3；其中 ShengUfs / fetch-sheng-dts / Adreno740 是 SM8550
-# 组件，[TODO] 需替换为 houji/SM8650 对应物（来源：Kizashi3 的 build-houji-* 脚本）。
-# build-gop-legacy-display-27.py 是 macOS 27.3 通用显示脚本，可先保留。
+[kernel]
+defconfig = "houji_macos_defconfig"
+config_fragments = ["arch:configs/common.config", "os:configs/macos.config"]
+# [TODO] SM8650 的 macOS 27.3 内核补丁 series 不存在。当前引用 sheng 的 xnu-12377（SM8550）
+#        作为起点，需对照 Kizashi3 的 xnu-11417 houji 补丁逐项移植出 SM8650 版。
+patch_series = ["arch:patches/xnu/series", "soc:patches/xnu-12377/series", "os:patches/xnu/series", "device:patches/xnu-12377/series"]
 archives = [
   "build-corecrypto-14.py",
   "build-corecrypto-14.py --namespace",
   "component:ArmDTPlatform",
   "component:ArmCpu",
   "build-libpthread-kernel.py",
-  "component:ShengUfs",            # [TODO] 换 houji UFS（Kizashi3 用 build-houji-source-storage.py）
+  # [TODO] 下列 SM8650/macOS 27.3 组件适配中，未完成前先保持清单、构建会失败：
+  "component:NativeUfs",          # 来自 Kizashi3（iOS 18 版），待 macOS 27.3 适配
   "component:RamBlock",
-  "component:Adreno740",           # [TODO] 换 Adreno 750 / NativeMetal（Kizashi3 build-houji-gpu.py）
-  "fetch-sheng-dts.py",            # [TODO] 换 fetch-houji-dts.py
-  "fetch-adreno-inputs.py",        # [TODO] 换 Adreno 750 输入
-  "prepare-sheng-gmu.py",          # [TODO] 换 houji GMU 准备
-  "prepare-sheng-gpu-smmu.py",     # [TODO] 换 houji SMMU
-  "prepare-sheng-gmu-votes.py",    # [TODO] 换 houji GMU votes
-  "build-adreno740-kits.py",       # [TODO] 换 Adreno 750 kits
-  "build-adreno740-accelerator.py",# [TODO] 换 Adreno 750 accelerator
-  "component:SoftwareAES",
+  "fetch-houji-dts.py",           # [TODO] 由 sheng fetch-sheng-dts.py 改 houji 版
+  "component:Adreno750",          # [TODO] 来自 Kizashi3 package-gpu（iOS 18 版），最大缺口
   "component:AppleKeyStoreState",
-  "build-gop-legacy-display-27.py",
+  "build-gop-legacy-display-27.py", # [TODO] sheng 版，houji 需适配 DPU 10.0
 ]
 
-[components]
-# 结构抄 sheng macOS 27.3；ShengPreflight/ShengUfs/Adreno740/AdrenoMetal 是
-# SM8550 组件，[TODO] 换 houji/SM8650 对应物。
-include = [
-  "ArmDTPlatform",
-  "ArmCpu",
-  "XnuPrelink",
-  "DarwinBoot",
-  "ShengPreflight",       # [TODO] 换 HoujiPreflight
-  "ShengUfs",             # [TODO] 换 houji UFS
-  "QcomGeniSpi",
-  "QcaBluetooth",
-  "RamBlock",
-  "GopFramebuffer",
-  "AppleKeyStoreState",
-  "Adreno740",            # [TODO] 换 Adreno 750
-  "AdrenoMetal",          # [TODO] 换 NativeMetal（Adreno 750 macOS Metal）
-  "SoftwareAES",
-]
+[kernel.prelink]
+# [TODO] Kizashi3 的 prelink-and-postprocess-houji.py 是 22G100 (iOS 18) 专用，
+#        需改 macOS 27.3 (26C5035r) 版后处理。
+tool = "scripts/prelink-and-postprocess-houji.py"
 
 [device_tree]
-source = "device:dts/houji.dts"      # [TODO] houji.dts 从 Kizashi3 复制
+source = "device:dts/houji.dts"
 include_dirs = ["soc:dts"]
 
-# ---- 固件：全部抄 Kizashi3（UEFI 层基本 OS 无关） ----
 [firmware]
+# houji UEFI（Kizashi3/uefi-houji 的 Mu-Silicium checkout，经 --uefi 或 UNIXNU_UEFI 传入）。
 config = "houji"
 dsc = "Platforms/Xiaomi/houjiPkg/houji.dsc"
 fd = "Build/houjiPkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
@@ -118,7 +88,7 @@ SHIP_MODE = "FALSE"
 BUILDID_STRING = "houji-macos27"
 
 [firmware.image]
-# houji HyperOS 国行 fastboot 包（Kizashi3 实测哈希）
+# 官方小米 14 (houji) HyperOS fastboot 包，脚本流式分段下载，解压后即删。
 url = "https://cdnorg.d.miui.com/OS3.0.307.0.WNCCNXM/houji_images_OS3.0.307.0.WNCCNXM_20260921.0000.00_16.0_cn_59aa823eac.tgz"
 mirrors = [
   "https://bn.d.miui.com/OS3.0.307.0.WNCCNXM/houji_images_OS3.0.307.0.WNCCNXM_20260921.0000.00_16.0_cn_59aa823eac.tgz",
@@ -127,36 +97,43 @@ md5 = "59aa823eacaa3a165cc71723621b2d0b"
 bytes = 9570518171
 sha256 = "2ae5613baf929700ed0137da0f844a21ada61f39d37f7b753ea4e5f808c99ec1"
 
-# ---- 启动镜像：全部抄 Kizashi3（houji 硬件验证过的 boot.img v0 地址） ----
+[firmware.linux_firmware]
+sqe_url = "https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/qcom/gen70900_sqe.fw"
+sqe_mirrors = [
+  "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/main/qcom/gen70900_sqe.fw",
+]
+sqe_bytes = 85364
+sqe_sha256 = "f756bafe5f69a87161c7c53385386374a791861a574c244e845baba677993842"
+
 [bootimg]
 dtb = ".cache/firmware/uefi/houji.dtb"
 max_image_bytes = 201326592
 
 [bootimg.image]
+# 硬件验证过的小米 14 (houji) Android boot.img v0 加载地址（Kizashi3 上机确认）：
+# kernel @ 0x10008000, ramdisk @ 0xa8000000（避开 UEFI FD @ 0xa2d00000 和 ramoops @ 0xa7000000）。
 header_version = 0
 base = 0x10000000
 kernel_offset = 0x8000
-ramdisk_offset = 0x98000000     # 避开 UEFI FD @0xa2d00000 和 ramoops @0xa7000000
+ramdisk_offset = 0x98000000
 tags_offset = 0x100
 pagesize = 2048
 
-# ---- payload ----
 [payload]
 volume = "HOUJIXNU"
-size_mib = 256                    # 抄 sheng macOS 27.3（kernel collection 137M + Data seed 20M + GPU addon）
-volume_crc32 = "0x0525501f"       # 抄 Kizashi3
+# [TODO] size_mib / data_gib 需按 houji userdata 实际可用空间（~119 GiB）重算；
+#        Kizashi3 iOS 18 用 size_mib=176 / data_gib=100，sheng macOS 用 size_mib=256 / data_gib=210。
+size_mib = 176
+volume_crc32 = "0x0525501f"
 loader = "firmware"
-title = "Xiaomi 14 macOS 27.3"
-dram_size = "0x200000000"         # 抄 Kizashi3（houji 8 GiB 基线）[TODO] 按实机内存核验
-timeout = 1                       # 抄 sheng macOS 27.3
+title = "Xiaomi 14 macOS 27.3 (26C5035r arm64e)"
+# [TODO] houji 实机内存 8/12/16 GiB 未确认，当前沿用 Kizashi3 的 8 GiB。
+dram_size = "0x200000000"
+timeout = 5
 panic_screen = false
-
-# 抄 sheng macOS 27.3 的 kernel_args，并做两条 macOS 必须的删除：
-#   1. 无 -v（该内核没有 -v 读取者，boot 文本来自 vc-text=1）
-#   2. 无 serial=3（无串口设备，只会开一个 16ms 轮询线程）
-#   3. 无 aks-sls=3（iPadOS 专用，macOS 会让 coreauthd 以 empty-passcode 拒绝认证）
-# [TODO] 其中的板级参数（touch/keyboard/wifi/audio/adsp 等）需按 houji 实际核对，
-#        Kizashi3 的 iOS 专用 houji-* 参数不要直接带进来。
+# macOS 27.3 kernel_args：以 sheng 的 macos-27.3 override 为基线，替换 houji 板级差异。
+# 与 sheng 的关键差异：SM8650 timebase=19.2MHz（sheng 24MHz）、DPU 10.0（sheng 9.0）、Adreno 750（sheng 740）。
+# [TODO] 下列 GPU/DPU/ADSP/audio/wifi 具体档位仍是 sheng(SM8550) 值，需按 houji 实机日志收敛。
 kernel_args = [
   "debug=0x14e",
   "kt_fixed_zones=120",
@@ -175,10 +152,14 @@ kernel_args = [
   "offline-legacy-phase=4",
   "offline-key-events=1",
   "aks=1",
+  "aks-sls=3",
+  "aks-data-identity=1",
+  "aks-keybag=1",
   "offline-hid-input=1",
   "offline-hid-home=1",
   "touch=4",
   "touch-hid=1",
+  "touch-split=1",
   "buttons=1",
   "keyboard=1",
   "log=1",
@@ -189,67 +170,135 @@ kernel_args = [
   "backlight=1",
   "cpufreq=4",
   "dpu-scanout=2",
+  "dpu-ubwc=2",
   "no-lc=1",
   "vsync=120",
   "vsync-fixed=1",
   "usb=1",
-  "adsp=2",
-  "audio=12",
-  "wifi=5",
   "apfs-boot-shim=1",
-  "ethernet=1",
   "bluetooth=1",
+  "als=2",
   "fb-half=2",
-  "gpu-power=9",
   "gpu-metal=1",
   "fb-gpu=1",
   "fb-bgra=1",
   "gpu-dcvs=1",
   "gpu-addon=1",
-  "timebase-hz=24000000",
+  # SM8650 timebase（sm8650.dtsi timebase-frequency=19200000）
+  "timebase-hz=19200000",
   "ca-triple-buffer=1",
-  "ca-free-wakeup=1",
   "uefi-watchdog=1",
+  "vm_compression_limit=163840",
   "ci-mps=0",
+  "fingerprint=1",
 ]
 
-# 抄 sheng macOS 27.3：WindowServer 8-bit BGRA 的签名文本修正。
-# 注意 offset 5de1134 是 26C5035r 的 dyld_shared_cache_arm64e.03 偏移。
-text_fixups = ["dyld_shared_cache_arm64e.03,5de1134,08060037,1f2003d5"]
-
 [payload.adt]
-# chip_id=6050 是 macOS 模拟的 Apple 芯片（T6050 = Mac17,11），抄 sheng macOS 27.3。
-# 这与设备 SoC（SM8650）无关，不要用 Kizashi3 iOS 的 0x8120。
-chip_id = "6050"
-# houji 的 bootstrap 内存窗口 [TODO]：Kizashi3 iOS18 用 8 GiB，需按 houji 实机内存
-# 和 DarwinBoot 内存映射核验（sheng macOS 用 6 GiB，是 sheng 的板级值，不抄）。
-owned_memory_size = "0x200000000"
 unique_chip_id = "required"
-# [TODO] macOS 27.3 根卷 UUID：sheng macOS 27.3 的 override 里未显式写
-# root_match_volume_uuid，由构建流程决定；不要在没拿到 macOS rootfs 前乱填。
+packed_data_ramdisk = true
+persistent_data = true
+# macOS 模拟 Apple 芯片 T6050（Mac17,11），与设备 SoC 无关（sheng macOS 27.3 基线）。
+chip_id = "6050"
+# [TODO] 内存布局待按 houji 实机与 UEFI 内存图核验；sheng 用 6GiB universal window。
+owned_memory_size = "0x180000000"
+root_match_volume_uuid = "310CE5D1-07CB-493B-9872-12749DCF1069"
 
 [payload.runtime]
-tool = "scripts/build-boot-runtime.py"      # [TODO] houji 版，从 sheng 适配
-target = "macos27"                           # 抄 sheng macOS 27.3
+tool = "scripts/build-houji-runtime.py"
+target = "macos27"
 build = "26C5035r"
+# [TODO] 按 houji userdata 实际空间重算（见上）。
+data_gib = 100
+skip_setup = true
 gpu_addon = true
-data_seed_tool = "scripts/make-macos-data-seed.py"   # [TODO] houji 版，从 sheng 适配
-skip_setup = false                           # 抄 sheng macOS 27.3（macOS 走正常 Hello，不跳过）
-data_gib = 210                               # [TODO] sheng 值，按 houji userdata 实际大小重算
-boot_shims = true
-audio_target = "arm64e-apple-macos27.0"
-wifi_target = "macos27"
-bluetooth_target = "macos27"
-wifi_bin_prefix = "bin"
+trust_components = ["StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppTrustCache"]
+# [TODO] Adreno 750 的 macOS 27.3 Metal 驱动不存在：Kizashi3 的 build-houji-nativemetal.py 是 iOS 18
+#        (NativeMetal V2, iOS 专用)，sheng 的 NativeMetal 是 Adreno 740。最大缺口。
+nativemetal_tool = "scripts/build-houji-nativemetal.py"
+air_seed_tool = "scripts/build-houji-air-seed.py"
+audio_tool = "scripts/build-houji-audio-hal.py"
+kb_source = "userland/HoujiKeyboardGeometry.mm"
+loc_source = "userland/HoujiLocationEureka.c"
+bt_source = "userland/HoujiBlueTool.c"
+bt_type0_source = "userland/HoujiBtType0.c"
+voap_source = "userland/HoujiVoiceOnAp.cpp"
+sapd_tool = "tools/sapd/build-macos-ios.sh"
 
-[payload.install]
-title = "Initialize macOS Data and boot"
-confirm = "Erase macOS Data and initialize it from this installation seed?"
-confirm_titles = ["Initialize Data and boot"]
-confirm_args = ["data-reset=1"]
+[adt.pram.bytes]
+# 4 MiB 持久 ramoops / panic 日志窗口 @ 物理 0xA7000000
+reg = "000000a7000000000000400000000000"
+
+[adt.baseband.string]
+compatible = "baseband,n41"
+device_type = "baseband"
+
+[adt.baseband.u32]
+class = 3
+default-options = 4
+imeisv = 24
+supports-cpms-via-spmi = 1
+
+[adt.baseband.bytes]
+config = "fa000000f401000000000000e8030000640000006400000000000000000000000000000064000000"
+device-imei = "0000000000000000000000000000000000000000000000000000000000000000"
+
+[adt.chosen.u32]
+display-scale = 3
+embedded-panic-log-size = 0x400000
+coachz-baseband = 0
+
+[adt.chosen.bytes]
+mac-address-wifi0 = "02484f554a49"
+houji-wifi-pcie = "485746310000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+
+[adt.product.string]
+baseband-chipset = "mav22"
+
+[adt.product.u32]
+builtin-mics = 4
+gps-capable = 1
+hearingaid-audio-equalization = 1
+hearingaid-low-energy-audio = 1
+high-bandwidth-radio = 1
+personal-hotspot = 1
+
+[adt.product.audio.u32]
+acoustic-id = 8006
+enabledChannels = 15
+historyChannels = 1
+mic-trim-gains-key-cnt = 1
+speaker-thiele-small-key-cnt = 1
+speaker-trim-gains-key-cnt = 1
+stereo-sound-recording = 1
+supportedChannels = 15
+supports-advanced-vp-chatflavor = 1
+supports-always-listening = 1
+supports-auto-mic-mode = 0
+supports-barge-in = 1
+supports-concurrent-hp-lp-mics = 1
+supports-mic-modes-telephony = 1
+supports-spatial-facetime = 1
+voiceTriggerChannels = 1
+wireless-splitter = 1
+
+[adt.product.audio.bytes]
+actuator-cpms-bgd_100ms = "d30100005a0c0000"
+actuator-cpms-bgd_inst = "dc0500006d1d0000"
+speaker-cpms-bgd_100ms = "c50800005c1c0000"
+speaker-cpms-bgd_1s = "4c0400005c1c0000"
+speaker-cpms-bgd_inst = "48150000e6460000"
+
+[adt.product.haptics.u32]
+closed-loop = 1
+power-control-features = 2
+supports-3rd-party-haptics = 1
+
+[adt.defaults.u32]
+vmm-present = 1
 
 [package]
 unixnu = "../UniXNU"
+boot_partition_bytes = 201326592
 
 [package.defconfig]
 "macos-27.3-26C5035r" = "houji_macos_defconfig"

@@ -8,3 +8,10 @@
 - 解决什么问题：从零搭 houji macOS 27.3 设备仓库起点
 - 文件：board.toml / feeds.toml / README.md / AGENTS.md
 - 结果：仓库骨架已建，未构建（组件/DTS/脚本待补齐）
+
+## 2026-12-30T22:32:13+0800
+- 改了什么：复制 houji 板级资产（dts/soc/drivers/package-gpu/scripts/userland/tools/uefi/vendor/patches）；重写 board.toml 为 macOS 27.3；新建 houji_macos_defconfig；feeds 改 local soc/sm8650；删过时 iOS 18 profile
+- 对照什么：Kizashi3/UniXNU-houji（houji 板级已验证）+ UniXNU/UniXNU-sheng（macOS 27.3 语义）
+- 解决什么问题：把 macOS 27.3 配置框架装到 houji 板级资产上，抓出 SM8650/SM8550 关键差异（timebase 19.2MHz、Adreno750、DPU10.0）
+- 文件：board.toml / configs/houji_macos_defconfig / feeds.toml / dts/houji.dts / soc/sm8650 / drivers/ / package-gpu/ / README.md
+- 结果：配置框架+板级资产组装完成；仍不能直接构建（Adreno750 macOS 驱动、xnu-12377 SM8650 补丁、HoujiPreflight 缺失）

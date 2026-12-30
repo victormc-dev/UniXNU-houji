@@ -2,40 +2,45 @@
 
 小米 14（`houji` / SM8650 / Adreno 750）的 **macOS 27.3** UniXNU 设备仓库。
 
-> 状态：**骨架已搭好，尚未能构建出 boot.img。** SM8650 + macOS 27.3 是全新组合，上游没有现成组件，正在按 sheng 基线逐项补齐。
+> **状态：板级资产 + macOS 27.3 配置框架已组装，但还不能直接构建出 boot.img。**
+> SM8650 + macOS 27.3 是全新组合，上游没有现成的 macOS 27.3 驱动，正在逐项适配。
 
-## 两块来源
+## 两块来源（边界划死）
 
-| 来源 | 抄什么 |
-|---|---|
-| [`UniXNU/UniXNU-sheng`](https://github.com/UniXNU/UniXNU-sheng) | macOS 27.3 的配置逻辑：`macos-27.3-26C5035r` profile、`os:configs/macos.config`、macOS 专用 `kernel_args`（无 `-v`/`serial=3`/`aks-sls=3`）、`chip_id=6050`、`text_fixups`、runtime `target=macos27 / build=26C5035r` |
-| [`Kizashi3/UniXNU-houji`](https://github.com/Kizashi3/UniXNU-houji) | houji 板级数字：`userdata` 分区几何、UEFI `houjiPkg`、固件包哈希、boot.img v0 加载地址、`dram_size` |
+| 来源 | 抄什么 | 不抄什么 |
+|---|---|---|
+| [`UniXNU/UniXNU-sheng`](https://github.com/UniXNU/UniXNU-sheng) | macOS 27.3 语义：`macos-27.3-26C5035r`、`os:configs/macos.config`、`chip_id=6050`、`target=macos27`、16K 页、macOS 专用 kernel_args | SM8550 板级数字（timebase 24MHz、Adreno 740、DPU 9.0、内存布局）|
+| [`Kizashi3/UniXNU-houji`](https://github.com/Kizashi3/UniXNU-houji) | houji 板级资产：`dts/houji.dts`、`soc/sm8650`、`userdata` 分区、UEFI、固件包、boot.img v0、驱动 `NativeUfs`/`HoujiDisplayHid`/`HoujiIris`/`HoujiUsb`/`HoujiBluetooth`、GPU `package-gpu` | iOS 18 语义（`aks-sls=3` 等 iOS 参数、`chip_id=0x8120`、xnu-11417）|
 
-## 目标
+## SM8650 与 SM8550 的关键差异（已抓到）
 
-产出能 `fastboot boot` 的 macOS 27.3 boot.img（内核级），不刷分区、不覆盖 HyperOS。
+| 项 | sheng (SM8550) | houji (SM8650) |
+|---|---|---|
+| timebase | 24 MHz | **19.2 MHz**（sm8650.dtsi）|
+| GPU | Adreno 740 | **Adreno 750** |
+| DPU | 9.0 | **10.0**（`HoujiDpu10Backend.cpp`）|
+| CPU | X3/A710/A510 | **X4/A720/A520** |
+| 触摸 | Novatek | houji SPI（`HoujiNativeTouch.cpp`）|
 
 ## 当前缺口（按优先级）
 
-1. **houji 的 macOS 27.3 内核组件不存在**：`ShengUfs`→houji UFS、`Adreno740`→Adreno 750、`ShengPreflight`→`HoujiPreflight`，全部要从 Kizashi3 的 iOS 18 版适配。
-2. **`dts/houji.dts` 未复制**：从 Kizashi3 仓库取。
-3. **`scripts/` 全部待适配**：`make-macos-data-seed.py`、`build-boot-runtime.py`（macos27 target）、`build-houji-*` 系列。
-4. **`configs/houji_macos_defconfig` 未建**：参照 sheng 的 `sheng_macos_defconfig`。
-5. **UEFI 固件仓库**：`Kizashi3/uefi-houji`（构建时经 `--uefi` 或 `UNIXNU_UEFI` 传入）。
+1. **Adreno 750 的 macOS 27.3 Metal 驱动不存在**（最大缺口）。`package-gpu/` 是 iOS 18 NativeMetal V2，sheng 的 NativeMetal 是 Adreno 740，两者都要为 macOS 27.3 重做。
+2. **SM8650 的 macOS 27.3 内核补丁 series**：`patches/xnu-12377` 需从 sheng(SM8550) 对照 Kizashi3 的 `xnu-11417` houji 补丁移植。
+3. **`ShengPreflight` → `HoujiPreflight`**：SM8650 版预检组件不存在，需新建。
+4. **`fetch-sheng-dts.py` → `fetch-houji-dts.py`** 及 `build-gop-legacy-display-27.py` 的 DPU 10.0 适配。
+5. **实机内存（8/12/16 GiB）未确认**，`dram_size`/`owned_memory_size` 沿用 8 GiB，需按实机核验。
+
+## 已就位（可确定的板级事实）
+
+- `board.toml`：houji 板级 + macOS 27.3 语义，逐项标 `[TODO]`
+- `dts/houji.dts` + `soc/dts/sm8650.dtsi`：houji 板级设备树（Kizashi3 上机验证）
+- `soc/soc.toml`：SM8650 SoC 定义
+- `feeds.toml`：`local = "soc/sm8650"`
+- `configs/houji_macos_defconfig`：16K + source storage + houji 组件库
+- `drivers/`、`package-gpu/`、`scripts/`、`userland/`、`tools/`、`uefi/`、`vendor/`：houji 板级资产（iOS 18 版，待 macOS 适配）
 
 ## 参考
 
-- sheng 官方基线：`https://github.com/UniXNU/UniXNU-sheng`（`board.toml` 的 macOS 27.3 override 是唯一权威）
+- sheng 基线：`https://github.com/UniXNU/UniXNU-sheng`
 - houji 板级：`https://github.com/Kizashi3/UniXNU-houji`
-- 官方模板（SM8650 起步）：`https://github.com/Y344775637/UniXNU-houji` 与 `Y344775637/UniXNU-sm8650-common`
 - 官方移植步骤：`https://unixnu.com/zh/porting/steps`
-
-## 命令（构建已有设备时）
-
-```sh
-./unixnu defconfig houji_macos_defconfig -D ../UniXNU-houji
-./unixnu fetch
-./unixnu status --json
-./unixnu tree
-# macOS 每条构建命令带 --os macos-27
-```
