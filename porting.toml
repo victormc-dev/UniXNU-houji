@@ -22,3 +22,18 @@
 - 解决什么问题：纠正"Adreno750 macOS 驱动从零不存在"的误判；厘清补丁移植范围（houji 板级补丁 11417→12377，非通用 native 补丁）
 - 文件：board.toml / README.md / docs/porting-plan.md
 - 结果：GPU 缺口由"重写"降级为"移植 A750 补丁+板级数字"；补丁清单落档
+
+## 2026-12-30T23:03:02+0800
+- 改了什么：把 houji SM8650 板级补丁从 iOS 18(xnu-11417) 移植到 macOS 27.3(xnu-12377)，落盘 patches/xnu-12377/ 6 个补丁 + series；禁用 iOS18 专属 GPU 补丁；修正 build-houji-gpu.py 的 DEVICE 默认路径 v108→UniXNU-houji
+- 对照什么：xnu-12377 源码精确落点（msgbuf.h:68 / video_console.c:1231 / serial_general.c:159 / debug.c:515,1924 / pe_kprintf.c:17,64 / arm_vm_init.c:44,1956 / BCM2837.h 主仓库新建版 25 行）；UniXNU 主仓库 bcm2837-machine-config.patch + arm64-aff2-mpidr-and-16cpus.patch + zzyf-sheng-amp.patch；Kizashi3 patches/xnu-11417/houji-*.patch
+- 解决什么问题：生成可干净 apply 的 6 个 SM8650 板级补丁（AMP 拓扑 / 39bit VA / 早期 boot cache flush / 16M msgbuf / 持久早启动日志 / console ring）；剔除 4K 特有、iOS18 专属、已被主仓库覆盖的补丁；发现 houji-ios18-no-gpu-role.patch 在 12377 已无必要（12377 已导出 PRIO_DARWIN_GPU_BACKGROUND 与 task_get_gpu_role）
+- 文件：patches/xnu-12377/{series,houji-amp-edge,houji-39bit-va-t0sz25,houji-arm64e-sm8650-boot,houji-msgbuf-16m,houji-persistent-early-log,houji-con-ring}.patch；patches/drivers/Adreno740/{README.md,houji-ios18-no-gpu-role.patch.disabled}；scripts/build-houji-gpu.py
+- 结果：6 补丁逐个及顺序 `git apply --check` 全绿（基线=已应用主仓库 bcm2837-machine-config）；GPU 内核驱动=主仓库 drivers/Adreno740 框架+6 个启用补丁，构建输入（Linux v6.16 源码 + vendor 固件）待真机侧提供
+
+## 2026-12-30T23:05:42+0800
+- 改了什么：复核补丁清单，补齐漏移植的 zzyj-houji-pmap-batch-wimg-civac.patch（SM8650 非 Apple SoC pmap WIMG dc civac 一致性）；更新 series 为 7 个补丁
+- 对照什么：Kizashi3 zzyj-houji-pmap-batch-wimg-civac.patch（xnu-11417 版）；xnu-12377 osfmk/arm/pmap/pmap.c 落点（10927/11058 行，APPLE_ARM64_ARCH_FAMILY 宏已存在）
+- 解决什么问题：补齐 SM8650 板级 cache 一致性核心补丁，避免 Non-Cacheable/WCOMB 不监听 CPU cache 导致零填充脏行覆盖 WC 写
+- 文件：patches/xnu-12377/zzyj-houji-pmap-batch-wimg-civac.patch / patches/xnu-12377/series
+- 结果：7 补丁全量顺序 apply --check 全绿
+- 待办（复核判定，不在本轮盲移植）：houji-source-storage-hook 需对照 sheng macOS 27.3 的 source-storage-runtime 机制（iOS18 的 native_source_storage_start hook 与 native_mobile_graphics_load_probe 在 12377 不存在）；houji-shared-region-slide-clamp/houji-video-console/houji-p3x-power-sched-storage 为非 boot 阻塞项，留待外设/显示阶段评估

@@ -1,0 +1,94 @@
+# houji-persistent-early-log.patch
+# 串口/console 输出镜像到 DT panic 区域，早启动停滞可恢复
+
+diff --git a/osfmk/console/serial_general.c b/osfmk/console/serial_general.c
+index b1ca47a3..63ffca38 100644
+--- a/osfmk/console/serial_general.c
++++ b/osfmk/console/serial_general.c
+@@ -33,6 +33,7 @@
+  */
+ 
+ #include <kern/spl.h>
++#include <kern/debug.h>
+ #include <mach/std_types.h>
+ #include <types.h>
+ #include <kern/thread.h>
+@@ -158,6 +159,7 @@ console_printbuf_state_init(struct console_printbuf_state * data, int write_on_n
+ void
+ console_printbuf_putc(int ch, void * arg)
+ {
++	debug_putc((char)ch);
+ 	struct console_printbuf_state * info = (struct console_printbuf_state *)arg;
+ 	info->total += 1;
+ 	if (info->pos < (SERIAL_CONS_BUF_SIZE - 1)) {
+diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
+index 48f9405c..4d69dc49 100644
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -524,6 +524,13 @@ debug_log_init(void)
+ 	debug_buf_ptr = debug_buf_base;
+ 	debug_buf_size = gPanicSize - sizeof(struct embedded_panic_header);
+ 
++	/* houji: initialize the embedded panic header once the region is ready so a
++	 * normal early-boot stall can be recovered from pstore/ramoops.  Keep
++	 * firmware-owned shared-memory and boot-profile records intact. */
++	if (panic_info && panic_info->eph_magic != 'SHMC' && panic_info->eph_magic != 'BTRC') {
++		PE_init_panicheader();
++	}
++
+ #if CONFIG_EXT_PANICLOG
+ 	ext_paniclog_init();
+ #endif
+@@ -1928,6 +1935,13 @@ debug_putc(char c)
+ 	    (!is_debug_ptr_in_ext_paniclog())) {
+ 		*debug_buf_ptr = c;
+ 		debug_buf_ptr++;
++		/* houji: publish a bounded length after each store so recovery can read a
++		 * stopped boot without depending on a panic. */
++		if (panic_info) {
++			unsigned int length = (unsigned int)(debug_buf_ptr - debug_buf_base);
++			os_atomic_thread_fence(release);
++			((volatile struct embedded_panic_header *)panic_info)->eph_panic_log_len = length;
++		}
+ 	}
+ }
+ 
+diff --git a/pexpert/arm/pe_kprintf.c b/pexpert/arm/pe_kprintf.c
+index 7a4bbd39..6be0a0fa 100644
+--- a/pexpert/arm/pe_kprintf.c
++++ b/pexpert/arm/pe_kprintf.c
+@@ -16,6 +16,15 @@
+ /* Globals */
+ typedef void (*PE_kputc_t)(char);
+ SECURITY_READ_ONLY_LATE(PE_kputc_t) PE_kputc;
++static PE_kputc_t PE_kputc_backend;
++
++/* houji: mirror ordinary kprintf output into the DT panic region after mapped. */
++static void
++persistent_kputc(char c)
++{
++	debug_putc(c);
++	PE_kputc_backend(c);
++}
+ 
+ /**
+  * disable_serial_output disables kprintf() *and* unbuffered panic output
+@@ -62,15 +71,16 @@ static void
+ PE_init_kprintf(void)
+ {
+ 	if (serial_init()) {
+-		PE_kputc = serial_putc_crlf;
++		PE_kputc_backend = serial_putc_crlf;
+ 	} else {
+ 		/**
+ 		 * If serial failed to initialize then fall back to using the console,
+ 		 * and assume the console is using the video console (because clearly
+ 		 * serial doesn't work).
+ 		 */
+-		PE_kputc = console_write_unbuffered;
++		PE_kputc_backend = console_write_unbuffered;
+ 	}
++	PE_kputc = persistent_kputc;
+ }
+ STARTUP(KPRINTF, STARTUP_RANK_FIRST, PE_init_kprintf);
+ 

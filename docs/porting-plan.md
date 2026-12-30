@@ -14,18 +14,20 @@
 
 来源：`Kizashi3/UniXNU-houji/patches/xnu-11417/`（series 顺序）。
 
-**核心启动（必须移植，决定能否 boot）**
-- `houji-arm64e-sm8650-boot.patch` — SM8650 boot 初始化
-- `houji-39bit-va-t0sz25.patch` — SM8650 VA 位宽 / TCR.T0SZ
-- `houji-shared-region-slide-clamp.patch`
-- `houji-source-storage-hook.patch`
-- `houji-persistent-early-log.patch`
-- `houji-con-ring.patch`
-- `houji-msgbuf-16m.patch`
-- `houji-video-console.patch`
-- `houji-p3x-power-sched-storage.patch`
-- `zzyf-houji-amp-edge.patch` — SM8650 AMP 异构拓扑（对照 sheng 的 `zzyf-sheng-amp`）
-- `zzyj-houji-pmap-batch-wimg-civac.patch`
+**核心启动（已移植 7 个，落盘 `patches/xnu-12377/`，`git apply --check` 全绿）**
+- ✅ `houji-arm64e-sm8650-boot.patch` — SM8650 boot 初始化（仅 cpu_ttep flush + include；4K 项跳过）
+- ✅ `houji-39bit-va-t0sz25.patch` — SM8650 VA 位宽 / TCR.T0SZ
+- ✅ `zzyf-houji-pmap-batch-wimg-civac.patch` — 非 Apple SoC pmap WIMG dc civac
+- ✅ `zzyf-houji-amp-edge.patch` → `houji-amp-edge.patch` — SM8650 AMP 异构拓扑
+- ✅ `houji-persistent-early-log.patch` — 持久早启动日志
+- ✅ `houji-con-ring.patch` — console ring（去掉 iOS18 applelogo RLE）
+- ✅ `houji-msgbuf-16m.patch` — 16M 消息缓冲
+
+**待办（复核判定，非 boot 阻塞）**
+- `houji-source-storage-hook.patch` — 需对照 sheng macOS 27.3 `source-storage-runtime`（iOS18 hook 在 12377 无对应）
+- `houji-shared-region-slide-clamp.patch` — 大 dyld cache 防护，待 macOS 27.3 dyld 布局确认
+- `houji-video-console.patch` — boot framebuffer 文本模式，待显示阶段
+- `houji-p3x-power-sched-storage.patch` — vnodes 下限，非阻塞
 
 **外设（第二优先级）**
 - `houji-wifi-native.patch` / `houji-wifi-kern-event-mcl.patch` / `houji-wifi-build-wiring.patch`
@@ -70,10 +72,10 @@
 ## E. 执行顺序
 
 1. ✅ fork `victormc-dev/uefi-houji`（已完成）
-2. `[TODO]` clone UniXNU 主仓库，拿 xnu 11417 / 12377 源码 + sm8650 / sm8550 soc 源
-3. `[TODO]` 移植 A 组核心启动补丁（先能 boot，再谈外设）
-4. `[TODO]` 移植 B 组驱动补丁 + C 组 SM8650 化
-5. `[TODO]` 组件 D 组 macOS 适配 + 新建 HoujiPreflight
+2. ✅ clone UniXNU 主仓库 + xnu-12377 源码（已完成）
+3. ✅ 移植 A 组核心启动补丁 7 个（`patches/xnu-12377/`，apply 全绿）；GPU 补丁复核完成（6 启用 + 1 iOS18 禁用）
+4. `[TODO]` 移植 B 组驱动补丁（GopFramebuffer/NativeMetal/RamBlock）+ C 组 SM8650 化
+5. `[TODO]` 组件 D 组 macOS 适配 + 新建 HoujiPreflight + 移植 source-storage-hook
 6. `[TODO]` 构建（需 macOS 27.3 IPSW + UEFI + 高通固件）
 7. `[TODO]` 真机 `fastboot boot` 迭代验证
 

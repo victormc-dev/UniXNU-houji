@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 from kernel_target import TRIPLE, check_object  # noqa: E402
 
-DEVICE = Path(os.environ.get('UNIXNU_DEVICE') or ROOT.parent / 'UniXNU-houji-v108')
+DEVICE = Path(os.environ.get('UNIXNU_DEVICE') or ROOT.parent / 'UniXNU-houji')
 UNIXNU = Path(os.path.realpath(ROOT / 'components.toml')).parent
 OUT = ROOT / 'build/houji-gpu'
 GEN = OUT / 'generated'

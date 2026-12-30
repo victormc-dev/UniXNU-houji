@@ -1,0 +1,17 @@
+# houji-amp-edge.patch
+# SM8650 (houji) XNU Edge AMP 异构拓扑：__ARM_AMP__ 替代 NO_ECORE
+
+diff --git a/pexpert/pexpert/arm64/BCM2837.h b/pexpert/pexpert/arm64/BCM2837.h
+index d0cd08cb..6e26f367 100644
+--- a/pexpert/pexpert/arm64/BCM2837.h
++++ b/pexpert/pexpert/arm64/BCM2837.h
+@@ -6,7 +6,8 @@
+ #define _PEXPERT_ARM_BCM2837_H
+ 
+ #define NO_MONITOR 1
+-#define NO_ECORE 1
++/* houji: ADT marks CPU 0..1 (A520) as E cluster and CPU 2..7 (A720+X4) as P cluster for XNU Edge AMP. */
++#define __ARM_AMP__ 1
+ 
+ #define BCM2837
+ #define ARM_ARCH_TIMER

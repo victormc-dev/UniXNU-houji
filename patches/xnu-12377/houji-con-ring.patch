@@ -1,0 +1,86 @@
+# houji-con-ring.patch
+# video-console 字节捕获到 4MiB ring + panic 时不自旋锁
+
+diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
+index 648cb704..bf39c8dd 100644
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -1227,11 +1227,65 @@ gc_update_color(int color, boolean_t fore)
+ 	gc_ops.update_color(color, fore);
+ }
+ 
++/* houji: capture every video-console byte into a dynamically allocated ring
++ * (zero static __DATA BSS overhead for fileset front-slot fit). */
++#define HOUJI_CON_RING_SIZE (4 * 1024 * 1024)
++char *unixnu_con_ring_buf;
++volatile uint32_t unixnu_con_ring_pos;
++volatile uint64_t unixnu_con_ring_total;
++
++void houji_con_ring_info(char **buf, uint32_t *size, uint32_t *pos,
++    uint64_t *total);
++
++void
++houji_con_ring_info(char **buf, uint32_t *size, uint32_t *pos, uint64_t *total)
++{
++	if (buf) *buf = unixnu_con_ring_buf;
++	if (size) *size = unixnu_con_ring_buf ? HOUJI_CON_RING_SIZE : 0;
++	if (pos) *pos = unixnu_con_ring_pos;
++	if (total) *total = unixnu_con_ring_total;
++}
++
++static inline void
++houji_con_ring_putc(char c)
++{
++	char *ring = unixnu_con_ring_buf;
++	if (!ring) {
++		return;
++	}
++	uint32_t pos = unixnu_con_ring_pos;
++
++	ring[pos] = c;
++	unixnu_con_ring_pos = (pos + 1) & (HOUJI_CON_RING_SIZE - 1);
++	unixnu_con_ring_total++;
++}
++
+ void
+-vcputc_options(char c, __unused bool poll)
++vcputc_options(char c, bool poll)
+ {
++	houji_con_ring_putc(c);
++
++	/* houji: while the boot UI owns the panel, keep kernel text in msgbuf. */
++	{
++		extern boolean_t PE_parse_boot_argn(const char *, void *, int);
++		static int houji_bootui = -1;
++		if (houji_bootui < 0) {
++			uint32_t on = 0;
++			PE_parse_boot_argn("houji-bootui", &on, sizeof(on));
++			houji_bootui = (on != 0);
++		}
++		if (houji_bootui) {
++			return;
++		}
++	}
++
+ 	if (gc_initialized && gc_enabled) {
+-		VCPUTC_LOCK_LOCK();
++		/* houji: never spin during panic/debugger poll when another core may have halted holding it. */
++		extern unsigned int not_in_kdp;
++		const bool lock = !poll && not_in_kdp;
++		if (lock) {
++			VCPUTC_LOCK_LOCK();
++		}
+ 		if (gc_enabled) {
+ 			gc_hide_cursor(gc_x, gc_y);
+ 			gc_putchar(c);
+@@ -1240,7 +1294,9 @@ vcputc_options(char c, __unused bool poll)
+ #if SCHED_HYGIENE_DEBUG
+ 		abandon_preemption_disable_measurement();
+ #endif /* SCHED_HYGIENE_DEBUG */
+-		VCPUTC_LOCK_UNLOCK();
++		if (lock) {
++			VCPUTC_LOCK_UNLOCK();
++		}
+ 	}
+ }
+ 
