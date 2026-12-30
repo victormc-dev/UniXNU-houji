@@ -7,15 +7,30 @@ build-houji-gpu.py 用 `glob('*.patch')` 收集补丁，因此**被禁用的补�
 
 | 补丁 | 作用 | 状态 |
 | --- | --- | --- |
-| 0001-upstream-scanout-sync-and-coherent-retire.patch | 上游 scanout 同步 + 一致性 retire | 启用 |
 | gen70900-sqe-size.patch | gen70900 SQE 大小 | 启用 |
 | houji-io-coherent-rw.patch | IO 一致性读写路径 | 启用 |
 | houji-scanout-pages-heap.patch | scanout 页从堆分配 | 启用 |
 | houji-ubwc-anchor-invalidate.patch | UBWC anchor 失效 | 启用 |
 | nx769j-submit-trace.patch | 提交跟踪 | 启用 |
-| houji-ios18-no-gpu-role.patch | iOS 18(xnu-11417) 未导出 `PRIO_DARWIN_GPU_*`/`task_get_gpu_role`，把进程当前景角色 0 | **禁用** |
+| 0001-upstream-scanout-sync-and-coherent-retire.patch | 上游 scanout 同步 + coherent retire | **禁用（已合入 upstream）** |
+| houji-ios18-no-gpu-role.patch | iOS 18 的 GPU role EXPORT_HDRS hack | **禁用（iOS18 专属）** |
 
-## 禁用原因（houji-ios18-no-gpu-role.patch）
+## 禁用 1：0001-upstream-scanout-sync（已合入 upstream）
+
+`0001-upstream-scanout-sync-and-coherent-retire.patch`（318KB，`diff -ruN` 格式）是
+Kizashi3 针对 2026-12-07 前后 Adreno740 版本的补丁。当前主仓库 submodule
+`drivers/Adreno740` 已 checkout 到 `9bf91609`，复核确认改动**已合入 upstream**：
+
+- 补丁新增的 `NativeAdrenoScanoutSync.h` 已在 submodule 中存在；
+- `ScanoutSync` / `coherent_retire` / `CoherentRetire` 标识已在
+  `NativeAdrenoGlobalImportIndex.h`、`NativeAdrenoPublish.cpp`、
+  `NativeAdrenoUserClient.cpp` 等多处出现。
+
+且 `build-houji-gpu.py` 的"已应用检测"（`patch -R --dry-run`）对"已合入但上下文
+漂移"的补丁会误判为未应用，随后 `patch --forward` 失败中断构建。故显式改
+`.disabled` 移出 glob。若真机构建时发现 scanout 同步缺失，再对照 upstream 逐 hunk 核对。
+
+## 禁用 2：houji-ios18-no-gpu-role（iOS 18 专属）
 
 该补丁是为 iOS 18 的 xnu-11417 打的补丁：当时 IOKit C++ 驱动的编译环境拿不到
 BSD 私有的 `PRIO_DARWIN_GPU_*` 与 `task_get_gpu_role`（`<sys/resource_private.h>`
@@ -32,20 +47,3 @@ gpu-role 相关项），且其 Adreno740 用内核 compile records 编译、能�
 > 注意：该结论以 sheng 的 macOS 27.3 构建链为准；`resource_private.h` 在 12377
 > 仍不在 `bsd/conf/MASTER` 的 export 列表，最终以真机构建时 Adreno740 能否编译
 > 通过为准。
-
-## 0001 补丁版本告警（待构建阶段核对）
-
-`0001-upstream-scanout-sync-and-coherent-retire.patch`（318KB）是 Kizashi3 用
-`diff -ruN` 生成的"上游 scanout 同步 + coherent retire"全量补丁，针对的是
-2026-12-07 前后的 Adreno740 版本。当前主仓库 submodule `drivers/Adreno740`
-已 checkout 到 `9bf91609`（更新），`git apply --check` 在 `NativeAdrenoABI.h:13`
-即失败，说明上下文已漂移。
-
-- 其余 5 个小补丁（gen70900-sqe-size / houji-io-coherent-rw /
-  houji-scanout-pages-heap / houji-ubwc-anchor-invalidate / nx769j-submit-trace）
-  `git apply --check` 全部通过。
-- `build-houji-gpu.py` 对每个补丁先 `patch -R --dry-run` 检测是否已合入、已合入
-  则跳过，故 0001 若已并入 upstream 会被自动跳过。
-- **待办**：GPU 构建阶段对照 `UniXNU/Adreno740` upstream HEAD，确认 0001 的改动
-  是"已合入"还是"需重生成"，再决定保留/更新/删除，不本轮盲删。
-

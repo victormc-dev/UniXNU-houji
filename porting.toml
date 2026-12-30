@@ -44,3 +44,10 @@
 - 解决什么问题：发现并修正两处复核错误——①禁用理由原写"12377 符号存在"不准确，实为"sheng 无此补丁 + macOS 27.3 用内核 compile records 编译"，resource_private.h 仍在非 export 列表，最终以真机构建为准；②318KB 0001 补丁与 Adreno740 upstream HEAD 版本漂移（NativeAdrenoABI.h:13 apply 失败），其余 5 个补丁 apply 通过
 - 文件：patches/drivers/Adreno740/README.md
 - 结果：GPU 补丁结论修正落档；0001 补丁"已合入/需重生成"留待 GPU 构建阶段对照 upstream 判定，不盲删
+
+## 2026-12-31T06:46:09+0800
+- 改了什么：补齐 source-storage-runtime.patch（对照 sheng 适配 12377 的 vfsinit() 落点，用 weak_import 而非 iOS18 的 weak stub+skip_rootauth）；判定并禁用 0001-upstream-scanout-sync 补丁
+- 对照什么：sheng patches/xnu-12377/source-storage-runtime.patch；xnu-12377 bsd_init.c vfsinit()@702（sheng 补丁 @796 是系列应用后行号，直接照抄会 fail）；Adreno740 submodule@9bf91609（NativeAdrenoScanoutSync.h 已存在、ScanoutSync/coherent_retire 标识多处命中）
+- 解决什么问题：补齐 macOS 27.3 的 source storage 运行时注册（8 个补丁全量顺序 apply 全绿）；确认 0001 已合入 upstream 并禁用，避免 build-houji-gpu.py 的 patch -R --dry-run 误判导致构建失败
+- 文件：patches/xnu-12377/source-storage-runtime.patch / patches/xnu-12377/series / patches/drivers/Adreno740/{0001-upstream-scanout-sync-and-coherent-retire.patch.disabled,README.md}
+- 结果：xnu-12377 device 补丁定稿 8 个；GPU 补丁定稿 5 启用 + 2 禁用

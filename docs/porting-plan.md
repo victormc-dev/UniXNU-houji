@@ -14,7 +14,7 @@
 
 来源：`Kizashi3/UniXNU-houji/patches/xnu-11417/`（series 顺序）。
 
-**核心启动（已移植 7 个，落盘 `patches/xnu-12377/`，`git apply --check` 全绿）**
+**核心启动（已移植 8 个，落盘 `patches/xnu-12377/`，`git apply --check` 全绿）**
 - ✅ `houji-arm64e-sm8650-boot.patch` — SM8650 boot 初始化（仅 cpu_ttep flush + include；4K 项跳过）
 - ✅ `houji-39bit-va-t0sz25.patch` — SM8650 VA 位宽 / TCR.T0SZ
 - ✅ `zzyf-houji-pmap-batch-wimg-civac.patch` — 非 Apple SoC pmap WIMG dc civac
@@ -22,9 +22,9 @@
 - ✅ `houji-persistent-early-log.patch` — 持久早启动日志
 - ✅ `houji-con-ring.patch` — console ring（去掉 iOS18 applelogo RLE）
 - ✅ `houji-msgbuf-16m.patch` — 16M 消息缓冲
+- ✅ `source-storage-runtime.patch` — macOS 27.3 source storage 运行时注册（对照 sheng，替代 iOS18 source-storage-hook）
 
 **待办（复核判定，非 boot 阻塞）**
-- `houji-source-storage-hook.patch` — 需对照 sheng macOS 27.3 `source-storage-runtime`（iOS18 hook 在 12377 无对应）
 - `houji-shared-region-slide-clamp.patch` — 大 dyld cache 防护，待 macOS 27.3 dyld 布局确认
 - `houji-video-console.patch` — boot framebuffer 文本模式，待显示阶段
 - `houji-p3x-power-sched-storage.patch` — vnodes 下限，非阻塞

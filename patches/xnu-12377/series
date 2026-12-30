@@ -7,3 +7,4 @@ zzyj-houji-pmap-batch-wimg-civac.patch
 houji-msgbuf-16m.patch
 houji-persistent-early-log.patch
 houji-con-ring.patch
+source-storage-runtime.patch
