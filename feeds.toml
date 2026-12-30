@@ -1,0 +1,9 @@
+# SM8650 SoC 源。
+# 采用社区独立仓库 Y344775637/UniXNU-sm8650-common（官方模板仓库引用的同一份）。
+# [TODO] macOS 27.3 的平台代码（platform ops / 补丁）需在此 SoC 源上补齐，
+#        参照 sheng 的 SM8550 macOS 实现逐项移植。
+[[source]]
+name = "sm8650"
+kind = "soc"
+git = "https://github.com/Y344775637/UniXNU-sm8650-common"
+commit = "ab8bed1995445596b3d335ba9d3c574e7e418292"

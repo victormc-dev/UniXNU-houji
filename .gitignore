@@ -1,0 +1,20 @@
+# 本地构建覆盖（本机路径，不进 git）
+local.toml
+
+# 构建产物
+out/
+.cache/
+build/
+*.dbr
+*.img
+*.macho
+*.adt
+
+# 下载的固件包（解压后即删）
+*.tgz
+
+# 临时产物（持久暂存，但不上传）
+work/
+
+# macOS
+.DS_Store
