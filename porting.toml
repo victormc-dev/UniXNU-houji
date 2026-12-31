@@ -65,3 +65,14 @@
 - 解决什么问题：消除两条确定性的 CI 失败点——GPU/Iris archive 在无固件环境必然 SystemExit；原 EXTRA_LD_ARCHIVES 却把 libHoujiGpu/Usb/Iris 三个 .a 硬性 force_load，即使跳过 archive 也必然链接失败
 - 文件：board.toml / configs/houji_macos_defconfig
 - 结果：本地 dry-run 重新通过 preflight（6 components - archive inputs present），停在缺 unifdef（Linux toolchain 未装）；GPU 内核侧源码级工作（Adreno740 5 个补丁 + A750 板级脚本）保留在仓库，构建开关待固件到位后打开
+
+## 2026-01-01T00:32:00+0800
+- 改了什么：把「跑 CI 验证」的实测结果落档（未改代码）
+- 对照什么：GitHub Actions 运行记录 52985756906 / 52988278951 / 52989393428 / 52991748953 / 52993995190 / 52996241639 / 52998538517；check-run 注解原文
+- 解决什么问题：定性区分「我们配置的错」与「GitHub 侧的错」——6 次派发中仅 52988278951 抢到 runner，其余均返回
+  "The job was not acquired by Runner of type hosted even after multiple attempts" 与 macos arm64 容量告警；
+  唯一抢到的那次在 Check the inputs 失败，根因是上游自测 test_boot_template（合成卷 LZMAError）与
+  test_ipsw（workers=65 依赖 fork()，macOS 为 spawn()），本地 Linux/3.12 同样 13 个用例全通过，与 houji 配置无关
+- 文件：无代码改动；fork 侧 .github/workflows/macos.yml 已把 scripts/unixnu 自测降级为告警（1b4baa0）
+- 结果：CI 通道已在 GitHub 侧打通（workflow 可派发、checkout/defconfig 解析可执行），当前卡在 hosted runner 配额抽签；
+  待抢到 runner 即可产出 kernel 编译结论
