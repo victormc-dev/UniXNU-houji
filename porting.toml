@@ -58,3 +58,10 @@
 - 解决什么问题：预检全绿——`unixnu defconfig houji_macos_defconfig --os macos-27` 生成 .config；`unixnu build kernel --dry-run` 通过 "kernel preflight: 6 selected components - archive inputs present"，进入 XNU 源码阶段
 - 文件：board.toml(85a00ebf3b32c499ce45b6244124774e94b2fb9245515e1c2dc6a7de4995d212) / feeds.toml(0d706b0fc4695ecb5729e092c5071dc6b7d3a8d9cadad86d83f43b4fe10e32d6) / configs/houji_macos_defconfig(ebb085e7613784ab8d5b850879fdaff103e4d3b98962eaa8ff744ba4836e7d10)
 - 结果：archives/components/defconfig 三处配置错误已消除；本地 Linux 停在缺 unifdef/LLVM（需 setup-toolchain.py 自编译 LLVM），改走 GitHub Actions macos-26
+
+## 2026-12-31T23:33:48+0800
+- 改了什么：把 kernel 步骤收敛到"最小 boot 集"——archives 只保留 corecrypto/ArmDTPlatform/ArmCpu/libpthread/houji-source-storage/RamBlock/AppleKeyStoreState；EXTRA_LD_ARCHIVES 改为只 force_load libHoujiSourceStorage.a（对齐 sheng）；gpu/iris/usb/display-hid 四个 archive 标注 [待启用] 并写明恢复条件
+- 对照什么：sheng_macos_defconfig 的 CONFIG_XNU_EXTRA_LD_ARCHIVES（只 force_load libShengSourceStorage.a）与 sheng macos-27.3 archives 清单；build-houji-gpu.py / build-houji-iris.py 的输入断言（分别要求 .cache/firmware/gpu 与 .cache/firmware/video，均来自 houji stock vendor 分区，未入库且 .cache 被 gitignore）
+- 解决什么问题：消除两条确定性的 CI 失败点——GPU/Iris archive 在无固件环境必然 SystemExit；原 EXTRA_LD_ARCHIVES 却把 libHoujiGpu/Usb/Iris 三个 .a 硬性 force_load，即使跳过 archive 也必然链接失败
+- 文件：board.toml / configs/houji_macos_defconfig
+- 结果：本地 dry-run 重新通过 preflight（6 components - archive inputs present），停在缺 unifdef（Linux toolchain 未装）；GPU 内核侧源码级工作（Adreno740 5 个补丁 + A750 板级脚本）保留在仓库，构建开关待固件到位后打开

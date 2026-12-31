@@ -37,15 +37,19 @@ archives = [
   "component:ArmDTPlatform",
   "component:ArmCpu",
   "build-libpthread-kernel.py",
-  # houji 板级组件：Kizashi3 的 build-houji-*.py 编译（iOS 18 版，待 macOS 27.3 适配）
-  "build-houji-source-storage.py",   # NativeUfs → libHoujiSourceStorage.a
-  "build-houji-display-hid.py",      # HoujiDisplayHid（DPU10 / touch / panel）
-  "build-houji-gpu.py",              # Adreno740 框架 + A750 补丁 → libHoujiGpu.a
-  "build-houji-usb.py",              # HoujiUsb → libHoujiUsb.a
-  "build-houji-iris.py",             # HoujiIris → libHoujiIris.a
+  # 最小 boot 集：UFS 源存储（CONFIG_XNU_SOURCE_STORAGE=y 的符号提供者，对齐 sheng 的 ShengUfs）。
+  "build-houji-source-storage.py",   # NativeUfs → build/houji-source-storage/libHoujiSourceStorage.a
   # macOS 27.3 组件（sheng 基线）
   "component:RamBlock",
   "component:AppleKeyStoreState",
+  # [待启用] 以下 houji 板级 archive 依赖设备私有输入，CI 环境取不到，暂不参与 kernel 步骤：
+  #   build-houji-gpu.py   ← .cache/firmware/gpu（gmu_gen70900.bin / gen70900_sqe.fw / gen70900_zap.mbn，
+  #                           须从 houji stock vendor 分区提取；见 scripts/data/houji-adreno-inputs.json 的 pin）
+  #   build-houji-iris.py  ← .cache/firmware/video（Iris 视频固件，同样来自 stock vendor 分区）
+  #   build-houji-usb.py     ← ABI 待按 26C5035r 校准（Kizashi3 版为 iOS 18 ABI）
+  #   build-houji-display-hid.py ← DPU 10.0（sheng 为 DPU 9.0）适配未完成
+  # 恢复方式：把固件放进 {device}/.cache/firmware/{gpu,video}（或以 UNIXNU_GPU_FIRMWARE_DIR /
+  # UNIXNU_VIDEO_FIRMWARE_DIR 指向），再把对应条目加回本列表并在 defconfig 里 force_load 其 .a。
 ]
 
 [kernel.prelink]

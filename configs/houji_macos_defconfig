@@ -25,8 +25,10 @@ CONFIG_XNU_OWNER_UNION_SYSTEMOS=y
 # CONFIG_XNU_OWNER_CACHE_VOLUME_UUID="BDC4F014-F4BA-4C71-A162-A287DA994C2A"
 # CONFIG_XNU_OWNER_DATA_VOLUME_UUID="E80F01DE-FB27-4FBF-B5BB-BD86AFB4E0CB"
 CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y
-# houji 组件库（Kizashi3 iOS 18 版，待 macOS 27.3 适配后生效）
-CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/houji-gpu/libHoujiGpu.a -Wl,-force_load,{tree}/build/houji-usb/libHoujiUsb.a -Wl,-force_load,{tree}/build/houji-iris/libHoujiIris.a"
-# [TODO] SM8650/Adreno 750 的 macOS 27.3 native GPU 后端不存在。
-#        sheng 的 CONFIG_XNU_NATIVE_ADRENO=y 是 Adreno 740；Kizashi3 的 libHoujiGpu.a 是 iOS 18 NativeMetal V2。
+# 对齐 sheng_macos_defconfig：EXTRA_LD_ARCHIVES 只 force_load 源存储归档。
+# （sheng: -force_load {tree}/build/sheng-source-storage/libShengSourceStorage.a）
+CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/houji-source-storage/libHoujiSourceStorage.a"
+# [待启用] SM8650/Adreno 750 的 macOS 27.3 native GPU 后端。
+#         sheng 的 CONFIG_XNU_NATIVE_ADRENO=y 是 Adreno 740；本线 GPU 内核侧需先补齐
+#         Adreno740 组件 + A750 板级上电（build-houji-gpu.py 依赖 stock vendor 固件），再打开此开关。
 # CONFIG_XNU_NATIVE_ADRENO=y
