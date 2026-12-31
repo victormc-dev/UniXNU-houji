@@ -21,7 +21,9 @@ last_lba = 64048895
 lba_bytes = 4096
 
 [components]
-include = ["ArmDTPlatform", "ArmCpu", "XnuPrelink", "DarwinBoot"]
+# 对照 sheng board.toml 的 components.include：archives 引用了 component:RamBlock /
+# component:AppleKeyStoreState，必须在此 select，否则 unixnu 报 "component X is not selected"。
+include = ["ArmDTPlatform", "ArmCpu", "XnuPrelink", "DarwinBoot", "RamBlock", "AppleKeyStoreState"]
 
 [kernel]
 defconfig = "houji_macos_defconfig"
@@ -44,7 +46,6 @@ archives = [
   # macOS 27.3 组件（sheng 基线）
   "component:RamBlock",
   "component:AppleKeyStoreState",
-  "build-gop-legacy-display-27.py",  # [TODO] sheng 版 DPU9，houji 需 DPU10 适配
 ]
 
 [kernel.prelink]

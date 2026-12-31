@@ -1,7 +1,8 @@
-# SM8650 SoC 源：内置（从 Kizashi3 已验证的 soc/sm8650 复制）。
-# [TODO] 这是 iOS 18 的 SoC 定义（soc.toml + dts/sm8650.dtsi），
-#        macOS 27.3 的 SM8650 平台代码（对应 sheng 的 UniXNU-sm8550-common）需在此基础上补齐。
+# SM8650 SoC 源：社区 bootstrap（借自官方 UniXNU-sm8550-common，SM8650 验证待续）。
+# 对应 sheng 的 feeds 引用官方 UniXNU-sm8550-common；SM8650 无官方仓库，
+# 用 Y344775637/UniXNU-sm8650-common 作为 macOS 27.3 soc 层起点。
 [[source]]
-name = "sm8650"
 kind = "soc"
-local = "soc/sm8650"
+name = "sm8650"
+git = "https://github.com/Y344775637/UniXNU-sm8650-common.git"
+commit = "ab8bed1995445596b3d335ba9d3c574e7e418292"

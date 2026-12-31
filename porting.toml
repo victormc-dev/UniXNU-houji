@@ -51,3 +51,10 @@
 - 解决什么问题：补齐 macOS 27.3 的 source storage 运行时注册（8 个补丁全量顺序 apply 全绿）；确认 0001 已合入 upstream 并禁用，避免 build-houji-gpu.py 的 patch -R --dry-run 误判导致构建失败
 - 文件：patches/xnu-12377/source-storage-runtime.patch / patches/xnu-12377/series / patches/drivers/Adreno740/{0001-upstream-scanout-sync-and-coherent-retire.patch.disabled,README.md}
 - 结果：xnu-12377 device 补丁定稿 8 个；GPU 补丁定稿 5 启用 + 2 禁用
+
+## 2026-12-31T22:54:48+0800
+- 改了什么：跑本地构建预检并修复 4 处阻断（feeds.toml 改 git 引用；board.toml 补 components.include 的 RamBlock/AppleKeyStoreState；删 archives 里 sheng 专属 build-gop-legacy-display-27.py；清理 out/feeds 残留 xnu 缓存）
+- 对照什么：unixnu 报错原文（soc sm8650 is not a directory → kernel.py:149 component X is not selected → Build inputs missing）；sheng board.toml 的 [components].include（含 RamBlock/AppleKeyStoreState）；sheng macos-27.3 override archives（DPU9 的 build-gop-legacy-display-27.py 与 houji 的 build-houji-display-hid.py 重复职责）
+- 解决什么问题：预检全绿——`unixnu defconfig houji_macos_defconfig --os macos-27` 生成 .config；`unixnu build kernel --dry-run` 通过 "kernel preflight: 6 selected components - archive inputs present"，进入 XNU 源码阶段
+- 文件：board.toml(85a00ebf3b32c499ce45b6244124774e94b2fb9245515e1c2dc6a7de4995d212) / feeds.toml(0d706b0fc4695ecb5729e092c5071dc6b7d3a8d9cadad86d83f43b4fe10e32d6) / configs/houji_macos_defconfig(ebb085e7613784ab8d5b850879fdaff103e4d3b98962eaa8ff744ba4836e7d10)
+- 结果：archives/components/defconfig 三处配置错误已消除；本地 Linux 停在缺 unifdef/LLVM（需 setup-toolchain.py 自编译 LLVM），改走 GitHub Actions macos-26
