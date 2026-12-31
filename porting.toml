@@ -76,3 +76,10 @@
 - 文件：无代码改动；fork 侧 .github/workflows/macos.yml 已把 scripts/unixnu 自测降级为告警（1b4baa0）
 - 结果：CI 通道已在 GitHub 侧打通（workflow 可派发、checkout/defconfig 解析可执行），当前卡在 hosted runner 配额抽签；
   待抢到 runner 即可产出 kernel 编译结论
+
+## 2027-01-01T07:38:00+0800
+- 改了什么：仓库根目录新建 HANDOFF.md（接手入口文档：基线/已完成/卡点/目录地图/续跑命令/留痕规范/证据纪律/≤1500 字符自定义指令块）；新增 scripts/check-handoff.py 与 .github/workflows/handoff-sync.yml 强制 HANDOFF.md 与配置改动同步；README、AGENTS.md 顶部改为指向 HANDOFF.md
+- 对照什么：AGENTS.md 既有硬约束（基线/抄的边界/证据纪律/落盘规范）；porting.toml 全部 10 轮记录（轮次索引用）；上一轮 CI 实测结论（run 52988278951 与 6 次未抢到 runner 的注解原文）；board.toml / defconfig / feeds.toml / series 的实测 sha256
+- 解决什么问题：此前交接信息散落在 AGENTS.md、README、docs/porting-plan.md、porting.toml 四处，接手者要交叉拼凑才能知道"做到哪、卡在哪、怎么续跑"；且文档容易与代码漂移。现在单一入口 + 机器强制同步
+- 文件：HANDOFF.md / scripts/check-handoff.py / .github/workflows/handoff-sync.yml / README.md / AGENTS.md / porting.toml
+- 结果：`python3 scripts/check-handoff.py` 自检通过（marker 2027-01-01T07:38:00+0800，指令块 609/1500 字符）；负例 df6e2d8..f1fb2dc 正确报出「guarded paths changed without a HANDOFF.md update」并退出 1

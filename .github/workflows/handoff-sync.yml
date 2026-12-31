@@ -1,0 +1,38 @@
+name: HANDOFF sync
+
+# The device repository's HANDOFF.md is the single entry document for whoever continues this port, so it must not
+# drift from the tree. A push that changes configuration, patches or build scripts without updating HANDOFF.md fails
+# here instead of silently leaving the next reader with a stale baseline, patch list or resume command.
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  handoff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify HANDOFF.md structure
+        run: python3 scripts/check-handoff.py
+
+      - name: Verify HANDOFF.md matches this push
+        if: github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000'
+        env:
+          BASE: ${{ github.event.before }}
+          HEAD: ${{ github.sha }}
+        run: python3 scripts/check-handoff.py --base "$BASE" --head "$HEAD"
+
+      - name: Verify HANDOFF.md matches this pull request
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/check-handoff.py --base "$BASE" --head "$HEAD"

@@ -1,6 +1,9 @@
 # AGENTS.md — houji macOS 27.3 设备仓库
 
-给在本仓库工作的 AI 协作者的硬约束。先读这个，再动任何文件。
+给在本仓库工作的 AI 协作者的硬约束。先读 `HANDOFF.md`（现状、基线、卡点、续跑命令），再读这个。
+
+> 改动 `board.toml` / `feeds.toml` / `configs/` / `patches/` / `scripts/` 时，必须在**同一提交**里更新
+> `HANDOFF.md` 并刷新它的 `HANDOFF-UPDATED` 时间戳，否则 `.github/workflows/handoff-sync.yml` 会失败。
 
 ## 任务
 
