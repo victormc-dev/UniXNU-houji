@@ -122,7 +122,7 @@ max_image_bytes = 201326592
 [bootimg.image]
 # 硬件验证过的小米 14 (houji) Android boot.img v0 加载地址（Kizashi3 上机确认）：
 # kernel @ 0x10008000, ramdisk @ 0xa8000000（避开 UEFI FD @ 0xa2d00000 和 ramoops @ 0xa7000000）。
-header_version = 0
+header_version = 4
 base = 0x10000000
 kernel_offset = 0x8000
 ramdisk_offset = 0x98000000

@@ -104,3 +104,10 @@
 - 解决什么问题：把「镜像是否被传输层拒绝」与「镜像内引导链是否跑起来」分开——传输层明确 OKAY，所以问题在 BootShim/FD/kernel 这一段，不在 UART/USB 传输；同时排除两个常见误判（ramdisk 与 pram 地址重叠、payload 尺寸抄错）
 - 文件：regen/boot-<ts>/{fastboot-boot.log,monitor.log,img-sha.txt,fastboot-devices.txt,partitions.log,android-props.log}
 - 结果：**boot.img 未通过上机验证**（回到 Android，bootreason=bootloader）；判别性证据（BootShim/FD 屏上日志行）只在屏幕上，需屏照才能定位到具体失败点；本轮未拿到该屏照，故不写任何根因结论
+
+## 2027-01-01T11:41:00+0800
+- 改了什么：把 boot 头版本从 0 改成 4（`board.toml` `[bootimg.image].header_version`），并修掉上游 `scripts/unixnu/bootimg.py` 的 v3/v4 校验偏移错误；重打包得到 v4 镜像 186 744 832 B sha256 `93e8d87a2e3d1809…`
+- 对照什么：官方包 `bin/firmware/boot.img` 头版本实测 = 4（`struct.unpack_from('<I',d,40)`）；sheng 基线 board.toml `header_version = 4`；手工用 `uefi-houji/Resources/Scripts/mkbootimg.py --header_version 4` 生成的镜像实测布局：`page_size` 字段（偏移 36）在 v3/v4 是保留区，读出来是 0，内核（gzip）实际落在 +4096
+- 解决什么问题：(1) 本板 ABL 面对 v0 旧版头会把镜像当成 legacy 处理，与官方/基线都不一致——这是本轮上机失败前最硬的一处配置偏差；(2) 修上游校验 bug 后 v4 打包能通过「解包逐段比对」（gzip+FD+追加 dtb 全等、ramdisk 字节全等），否则 v4 线根本出不了镜像
+- 文件：board.toml / scripts/unixnu/bootimg.py（fork 侧）
+- 结果：v4 镜像头 `hv=4 ksize=2186993 rsize=184549376 gzip@4096`；再次 `fastboot boot` 返回 `FAILED (remote: 'unknown command')`——设备此时 `fastboot devices` 有响应、`current-slot` 可读，但 `product`/`partition-size:boot`/`version` 全部 `GetVar Variable Not found`，说明上机失败后 ABL 落在受限 fastboot 状态，需物理断电重进 bootloader 才能重试；本轮未拿到 v4 的上机结论
