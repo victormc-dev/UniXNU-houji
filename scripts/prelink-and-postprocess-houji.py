@@ -126,6 +126,56 @@ def ensure_fileset_reference(tree_root: Path, ref_arg: str) -> None:
         raise SystemExit(f"Fileset reference build finished without producing {ref_path}")
 
 
+def os_line_from_board(unixnu_root: Path) -> str:
+    """Return the board's ``os_profile`` name, e.g. ``macos-27.3-26C5035r``.
+
+    ``unixnu`` only injects ``UNIXNU_OS_PROFILE`` through ``kernel.py``; when the
+    prelink tool runs from a bare shell (or an older driver) that variable is
+    absent, and the 22G100 stages used to be skipped by accident because the iOS
+    version simply was not set. Read the board instead so the decision rests on
+    a recorded fact.
+    """
+    try:
+        device = resolve_device_dir(unixnu_root)
+    except SystemExit:
+        return ""
+    try:
+        board = tomllib.loads((device / "board.toml").read_text())
+    except OSError:
+        return ""
+    return str(board.get("board", {}).get("os_profile") or "").lower()
+
+
+def should_skip_ios18_stages(unixnu_root: Path) -> tuple[bool, str, str, str]:
+    """Decide whether the 22G100 (iOS 18.6.2) post-processing stages apply.
+
+    The stages hard-code iOS 18.6.2 AMFI/CoreTrust virtual addresses, so they
+    must only run on that kernel. Returns ``(skip, target_os, ios_version, why)``
+    with a positive reason instead of silently skipping on unknown input.
+    """
+    target_os = (os.environ.get("UNIXNU_TARGET_OS") or os.environ.get("UNIXNU_OS") or "").lower()
+    os_profile = os.environ.get("UNIXNU_OS_PROFILE", "")
+    if not target_os and os_profile:
+        try:
+            target_os = str(tomllib.loads(Path(os_profile).read_text()).get("name", "")).lower()
+        except Exception:
+            target_os = ""
+    xnu_target = os.environ.get("UNIXNU_XNU_TARGET", "").lower()
+    ios_ver = os.environ.get("UNIXNU_IOS_VERSION", "")
+    if xnu_target == "macosx" or target_os.startswith("macos"):
+        return True, target_os, ios_ver, "explicit macOS target"
+    if ios_ver.startswith("18"):
+        return False, target_os, ios_ver, "iOS 18 version set"
+    if ios_ver:
+        return True, target_os, ios_ver, f"iOS {ios_ver} is not 18.x"
+    board_line = os_line_from_board(unixnu_root)
+    if board_line.startswith("macos"):
+        return True, target_os, ios_ver, f"board os_profile={board_line}"
+    if board_line.startswith("ios-18"):
+        return False, target_os, ios_ver, f"board os_profile={board_line}"
+    return False, target_os, ios_ver, f"unknown OS line ({board_line or 'no board os_profile'})"
+
+
 def main() -> None:
     argv = list(sys.argv[1:])
     unixnu_root = Path.cwd().resolve()
@@ -177,21 +227,10 @@ def main() -> None:
         # macOS 的 AMFI 不在这些地址；4 KiB 栈位移问题已由 XnuPrelink reviewed site
         # （fixtures/fileset-26C5035r-symbols.json 把 AMFI 唯一的 PAGE_SHIFT_CONST GOT 槽
         # 重绑到内核导出的 unixnu_kernel_stack_shift）解决。
-        target_os = (os.environ.get("UNIXNU_TARGET_OS") or os.environ.get("UNIXNU_OS") or "").lower()
-        if not target_os:
-            os_profile = os.environ.get("UNIXNU_OS_PROFILE", "")
-            if os_profile:
-                try:
-                    target_os = tomllib.loads(Path(os_profile).read_text()).get("name", "").lower()
-                except Exception:
-                    target_os = ""
-        ios_ver = os.environ.get("UNIXNU_IOS_VERSION", "")
-        skip_ios18_stages = (os.environ.get("UNIXNU_XNU_TARGET", "").lower() == "macosx"
-                             or target_os.startswith("macos")
-                             or not ios_ver.startswith("18"))
+        skip_ios18_stages, target_os, ios_ver, why = should_skip_ios18_stages(unixnu_root)
         print(f"=== [houji-prelink] target_os={target_os!r} "
               f"xnu_target={os.environ.get('UNIXNU_XNU_TARGET')!r} ios={ios_ver!r} "
-              f"skip22G100={skip_ios18_stages}", flush=True)
+              f"skip22G100={skip_ios18_stages} why={why!r}", flush=True)
         if skip_ios18_stages:
             print("=== [houji-prelink 2/4] skip 22G100 AMFI/CoreTrust (macOS line: XnuPrelink reviewed site) ===", flush=True)
             k_amfi = k_pre

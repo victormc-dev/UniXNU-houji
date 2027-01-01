@@ -1,6 +1,6 @@
 # HANDOFF.md — houji macOS 27.3 移植交接
 
-<!-- HANDOFF-UPDATED: 2027-01-01T10:45:09+0800 -->
+<!-- HANDOFF-UPDATED: 2027-01-01T11:02:40+0800 -->
 <!--
 同步规则（由 .github/workflows/handoff-sync.yml + scripts/check-handoff.py 强制）：
 改 board.toml / feeds.toml / configs/** / patches/** / scripts/** 时，必须在同一提交里更新本文件，
@@ -97,6 +97,9 @@ userdata 三段 → `boot/boot.img` 186 738 688 B、sha256 `eb03bbff4f389101…`
 复解校验（独立脚本，非打包器自检）：`ANDROID!` page=2048，kernel_size 2 186 993 为 raw gzip（`1f8b08`，非单字节魔数），
 `zlib.decompressobj(31)` → 3 146 080 B，`_FVH` 在 +0x160（FD 起点），FV 长 3 145 728 = `FD_SIZE`；`unused_data` 恰好
 1 000 144 B = `houji.dtb`，与 `board.toml` 的 `dtb` 指向同一文件（sha256 `de390458061540e5…`）。
+
+22G100 阶段 2/3 的跳过判定已改成**读事实**：`board.os_profile` 为 `macos-*` 才跳过，日志带 `why=` 说明依据
+（此前是靠「iOS 版本变量为空」这一兜底命中的，信息缺失会伪装成「判定成立」）。
 
 两条**本机专属**前置条件（换机必踩）：edk2 `BaseTools` 的 make 无法处理含空格的环境变量
 （`PYTHONPATH=/Applications/Doubao 2.app/…`），必须用清洗环境跑；`hdiutil attach -mountpoint` 自定义挂载点被系统拒绝，
@@ -206,6 +209,7 @@ gh workflow run macos.yml --repo victormc-dev/UniXNU --ref main \
 | `2026-01-01T00:32:00` | 记录 CI 派发实测与 runner 容量阻塞 |
 | `2027-01-01T07:38:00` | 建 HANDOFF.md + 机器强制同步（CI handoff-sync）|
 | `2027-01-01T10:45:09` | 本机打通全链：UEFI Binaries/Zap 生成 → FD → payload → data.dbr → userdata → boot.img |
+| `2027-01-01T11:02:40` | 自复核：22G100 跳过判定改为读 board.os_profile（带 why 留痕）|
 
 ## 7. 证据纪律
 
