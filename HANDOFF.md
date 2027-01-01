@@ -1,6 +1,6 @@
 # HANDOFF.md — houji macOS 27.3 移植交接
 
-<!-- HANDOFF-UPDATED: 2027-01-01T11:02:40+0800 -->
+<!-- HANDOFF-UPDATED: 2027-01-01T11:20:00+0800 -->
 <!--
 同步规则（由 .github/workflows/handoff-sync.yml + scripts/check-handoff.py 强制）：
 改 board.toml / feeds.toml / configs/** / patches/** / scripts/** 时，必须在同一提交里更新本文件，
@@ -16,7 +16,9 @@
 UEFI 固件（`SILICIUM_UEFI.fd` 3 145 728 B）→ payload（184 549 376 B）→ macOS Data 种子（`data.dbr` 20 951 184 B）→
 userdata 三段 → `boot/boot.img` 186 738 688 B、sha256 `eb03bbff4f389101…`。独立复解通过：kernel 段 gzip 解出
 3 146 080 B（BootShim 352 B + FD，`_FVH`@0x188），尾部追加 `houji.dtb` 1 000 144 B。
-**尚未上机 `fastboot boot`**；GPU 走 CPU 软渲染路径（`CONFIG_XNU_NATIVE_ADRENO` 仍关），显示/传感器/用户态 Metal 未做。
+**上机 `fastboot boot` 已实测但未通过**：传输 OKAY（182 362 KB / 4.2 s），设备 ≤48 s 回到 Android、
+`ro.boot.bootreason=bootloader`；`partition-size:boot=0x6000000`（96 MiB）、`unlocked=yes`、槽位 a。
+判别性证据（BootShim/FD 屏上日志）尚未取得，故失败点未定；GPU 走 CPU 软渲染路径（`CONFIG_XNU_NATIVE_ADRENO` 仍关），显示/传感器/用户态 Metal 未做。
 
 ## 1. 基线与版本（只认这些）
 
@@ -210,6 +212,7 @@ gh workflow run macos.yml --repo victormc-dev/UniXNU --ref main \
 | `2027-01-01T07:38:00` | 建 HANDOFF.md + 机器强制同步（CI handoff-sync）|
 | `2027-01-01T10:45:09` | 本机打通全链：UEFI Binaries/Zap 生成 → FD → payload → data.dbr → userdata → boot.img |
 | `2027-01-01T11:02:40` | 自复核：22G100 跳过判定改为读 board.os_profile（带 why 留痕）|
+| `2027-01-01T11:20:00` | 上机 `fastboot boot` 实测：传输 OKAY，回到 Android（bootreason=bootloader），待屏照定位 |
 
 ## 7. 证据纪律
 

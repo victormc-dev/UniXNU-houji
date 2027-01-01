@@ -97,3 +97,10 @@
 - 解决什么问题：避免将来跑 iOS 18 线时因版本变量缺失而静默跳过本该执行的 AMFI/CoreTrust 与 Edge-Latch 补丁（静默跳过=补丁白写且无报错）。对当前 macOS 27.3 线结论不变（新判定返回 `board os_profile=macos-27.3-26c5035r` → 同样跳过），所以已产出的 kernel.macho / boot.img 不受影响
 - 文件：scripts/prelink-and-postprocess-houji.py / patches/unixnu/overlay/scripts/prelink-and-postprocess-houji.py
 - 结果：三组入参自测通过（{} → skip=True why='board os_profile=…'；{IOS_VERSION:18.6} → skip=False；{XNU_TARGET:macosx} → skip=True）；py_compile 通过；判定位在 emit_prelink 之后，崩溃面未扩大
+
+## 2027-01-01T11:20:00+0800
+- 改了什么：上机 `fastboot boot` 实测（未改代码）。boot.img 186 738 688 B（sha256 eb03bbff4f389101…）经 `fastboot boot` 传输 OKAY（Sending 182 362 KB 4.216s / Booting 0.064s），随后设备在 ≤48 s 内回到 Android（`adb devices` 出现 ca4c0d7e，`ro.boot.bootreason=bootloader`），未进入可运行的 XNU
+- 对照什么：`fastboot getvar` 实测 —— `partition-size:boot=0x6000000`（96 MiB）/ `max-download-size=805306368` / `current-slot=a` / `unlocked=yes`；官方包 `bin/firmware/boot.img` = 100 663 296 B（= 分区大小）；sheng 基线 board.toml 的 `payload.size_mib=176`（与本板一致，故 payload 尺寸不是本板独有差异）；board.toml 的 `bootimg.image.base=0x10000000 / kernel_offset=32768 / ramdisk_offset=0x98000000 / base+ramdisk+176MiB=0xA3800000`，与 ADT `pram reg=0xa7000000+0x400000` 不重叠
+- 解决什么问题：把「镜像是否被传输层拒绝」与「镜像内引导链是否跑起来」分开——传输层明确 OKAY，所以问题在 BootShim/FD/kernel 这一段，不在 UART/USB 传输；同时排除两个常见误判（ramdisk 与 pram 地址重叠、payload 尺寸抄错）
+- 文件：regen/boot-<ts>/{fastboot-boot.log,monitor.log,img-sha.txt,fastboot-devices.txt,partitions.log,android-props.log}
+- 结果：**boot.img 未通过上机验证**（回到 Android，bootreason=bootloader）；判别性证据（BootShim/FD 屏上日志行）只在屏幕上，需屏照才能定位到具体失败点；本轮未拿到该屏照，故不写任何根因结论
