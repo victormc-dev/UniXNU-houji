@@ -1,6 +1,6 @@
 # HANDOFF.md — houji macOS 27.3 移植交接
 
-<!-- HANDOFF-UPDATED: 2027-01-01T12:41:00+0800 -->
+<!-- HANDOFF-UPDATED: 2027-01-01T13:05:00+0800 -->
 <!--
 同步规则（由 .github/workflows/handoff-sync.yml + scripts/check-handoff.py 强制）：
 改 board.toml / feeds.toml / configs/** / patches/** / scripts/** 时，必须在同一提交里更新本文件，
@@ -153,6 +153,7 @@ scripts/data/houji-adreno-inputs.json       # GPU 固件/源码 pin
 userland/, tools/, uefi/   # 用户态组件、工具、UEFI
 docs/porting-plan.md       # 补丁移植清单（计划层）
 docs/boot-log-verify-2027-01-01.md  # 屏照 19 行逐行核对与下一轮判读表
+docs/boot-log-verify-2027-01-01-b-dxe-init.md  # 第二屏（DXE 初始化全过程）逐行核对：内存映射/FV HOB/16 个驱动
 porting.toml               # 逐轮流水（append-only）
 HANDOFF.md                 # 本文件
 ```
@@ -228,6 +229,7 @@ gh workflow run macos.yml --repo victormc-dev/UniXNU --ref main \
 | `2027-01-01T12:19:17` | 头版本回退 v0（v4 判定反转）+ InitrdDxe 窗口钉住与失败诊断 |
 | `2027-01-01T12:28:35` | 屏照 19 行逐行核对（三种 %p 风格互证）+ 纠正 crc 常量误读 |
 | `2027-01-01T12:41:00` | 更正：v0 那次进过镜像、报错自动重启（「没输出」是没观测）+ §7 新增复位吞日志纪律 |
+| `2027-01-01T13:05:00` | 第二屏核对：DXE 初始化完好；`0xA8000000–0xB7FFFFFF` 实测为 256 MiB 保留区（=扫描窗口）；撤回上一轮 pram 重叠的错误更正 |
 
 ## 7. 证据纪律
 

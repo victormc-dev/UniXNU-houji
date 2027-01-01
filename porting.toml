@@ -133,3 +133,11 @@
 - 解决什么问题：撤销一条错误推断，并把方法固定下来：`fastboot boot` 发出前 1–2 s 就必须开始连拍/屏录；「48 s 内回 Android」只作「本轮以复位收尾」的证据，不能当「没进去」的证据；v4 那张屏照的失败点（窗口里找不到 payload）不得直接套给 v0，v0 的失败点仍未知
 - 文件：docs/boot-log-verify-2027-01-01.md / HANDOFF.md / porting.toml
 - 结果：**未改代码、未重编、未上机**；v4「扫空」归因（v4 头不携带 ramdisk_addr）不变，v0 落点 `0x10000000+0x98000000=0xA8000000` 与驱动扫描窗口一致这一点也不变
+
+## 2027-01-01T13:05:00+0800
+- 改了什么：逐行核对第二张上机屏照（`IMG_0781_still.heic`，DXE 初始化全过程），结论落 `docs/boot-log-verify-2027-01-01-b-dxe-init.md`；HANDOFF 目录地图与轮次表同步（本轮未改代码）
+- 对照什么：`houji.fdf` 的 `[FD.SILICIUM_UEFI]`（FD 0x300000）、`FV.FVMAIN_COMPACT → FILE FV_IMAGE = 9E21FD93-9C72-4C15-8C4B-E77F1DB2D792`；`houji.dsc` 的 `PcdCPUCoresStackBase=0xA320D000`；`Include/DXE.inc` 的行序（第 1/2/4/5/6/7/8/9/10/16/17/19/20/21/23/24/29/30 行对应屏上 16 个驱动 + 下一跳）；`HoujiInitrdDxe.c` 的 `HOUJI_SCAN_START/END`
+- 解决什么问题：(1) 屏上 `FV Hob 0xA2D00000-0xA2FFFFFF`（0x300000）与我们 FD 的 3 145 728 B 逐字一致，`9E21FD93-…` 与我们 FDF 的内层 GUID 一致，栈起点 `0xA320D000` 与 dsc PCD 一致，D1–D16 与 `DXE.inc` 行序一致 ⇒ 这一屏跑的就是我们这套 FD 的 DXE 初始化，且初始化本身无异常；(2) 实测 `0xA8000000-0xB7FFFFFF` 为 type 0 保留区、长度 0x10000000，边界与 `HOUJI_SCAN_START..HOUJI_SCAN_END` 恰好重合 ⇒ 窗口存在且可读，`payload not found` 只可能是「ABL 没放」或「放的不是这个卷」，`PinStagingWindow()` 属多余保险但无害；(3) `DXE.inc` 第 30 行正是 A 屏第一行 `SimpleTextInOutSerial`，两屏在这一点上首尾相接
+- 文件：docs/boot-log-verify-2027-01-01-b-dxe-init.md / HANDOFF.md / porting.toml
+- 结果：**未改代码、未重编、未上机**；A 屏行序的适用范围同步收紧（A 屏在 `PrintDxe` 后直接跳到 `HoujiInitrdDxe`，中间 20 个驱动不在画面上，且 `HoujiStorageProbe.c` 有 3 处 `ClearScreen`，故 A 屏不能用来推 FV 顺序，只能证明那一次 dispatch 过）
+- 自我更正（撤回上一条 2027-01-01T12:41:00 里的「pram 重叠」结论）：本屏内存映射把保留区切成 `0xA7000000-0xA70FFFFF` + `0xA7100000-0xA7FFFFFF`（合计 16 MiB，止于 `0xA7FFFFFF`），`0xA8000000-0xB7FFFFFF` 是**另一段**独立保留区。因此 `0xA8000000` 不在 `0xA7000000` 那段内，「不重叠」的原判断成立；上一次把 ADT 尺寸字段当保留区长度、把对的说成错的，以本屏为准
