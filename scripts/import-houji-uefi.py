@@ -56,6 +56,12 @@ SECTION_RAW = 0x19
 SECTION_GUID_DEFINED = 0x02
 SECTION_FV_IMAGE = 0x17
 
+# The OEM DXE sorts the Qualcomm drivers with APRIORI; our Mu BdsDxe dispatches by
+# DEPEX only, so consumers that ship TRUE/END run before their producer and fault.
+# `houji_depex` owns the producer/prerequisite table and the DEPEX encoder; the write
+# loop below routes every imported module through it.
+from houji_depex import rewrite as rewrite_depex  # noqa: E402  (same directory)
+
 
 def log(message):
     print(f'[import-houji-uefi] {message}', flush=True)
@@ -256,6 +262,10 @@ def inf_text(name, meta):
         '',
         '[Binaries.AARCH64]',
     ]
+    # `depex` here is the FINAL section content (stock section, or the policy in
+    # houji_depex.py). The INF must list it in [Binaries.AARCH64] or GenFds never
+    # puts a DXE_DEPEX section in the FFS - and Mu's dispatcher then treats the
+    # driver as a plain UEFI 2.0 driver that waits for all arch protocols.
     if meta['depex']:
         lines.append(f'   DXE_DEPEX|{name}.depex|*')
     lines.append(f'   PE32|{name}.efi|*')
@@ -293,12 +303,13 @@ def main():
         directory = args.output / Path(relative).parent
         directory.mkdir(parents=True, exist_ok=True)
         (directory / f'{name}.efi').write_bytes(meta['pe'])
-        if meta['depex']:
-            (directory / f'{name}.depex').write_bytes(meta['depex'])
-        (directory / f'{name}.inf').write_text(inf_text(name, meta))
+        depex = rewrite_depex(name, meta['depex'])
+        if depex:
+            (directory / f'{name}.depex').write_bytes(depex)
+        (directory / f'{name}.inf').write_text(inf_text(name, dict(meta, depex=depex)))
         written.append({'name': name, 'path': relative, 'guid': meta['guid'],
                         'pe_bytes': len(meta['pe']),
-                        'depex_bytes': len(meta['depex']) if meta['depex'] else 0})
+                        'depex_bytes': len(depex) if depex else 0})
 
     log(f'wrote {len(written)} modules to {args.output}')
 
