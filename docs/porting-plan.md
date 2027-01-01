@@ -114,3 +114,23 @@
 - `board.toml`: `bootimg.image.header_version` 由 4 改回 **0**；实测 fw22 boot.img 头部 `@0x28 = 0` 且 `fastboot boot` 成功（v4 在本机 install 路径会扫空 boot id）。
 - `scripts/`: 新增/入库 `extract-vendor-ffs.py`、`gen-houji-apriori.py`、`houji_depex.py`、`restore-houji-depex.py`、`patch-clock-skip-dfs.py`、`patch-clock-skip-cesta.py`。
 - 相关产物：`work/fw22/houji-fw22-menu.img`、`work/ufs.asm`（UFSDxe 反汇编）。
+
+## G. fw23：UFSDxe 唤醒补丁（2027-01-01，上游评论 8283734425 本机复算）
+
+**上游结论（Kizashi3 评论 8283734425，Issue #2）**
+- fastboot boot 经 ABL `ExitBootServices`/`UFSSuspend` 后 UFS 留在 Sleep/PowerDown 低功耗态；原厂 UFSDxe 假设器件刚上电，`w20==0xD0` 路径先发 TEST UNIT READY（`0xca4c`，CDB 全零 opcode 0x00），对未唤醒器件必触发 `04/02`。
+- 补丁：`0xD0` 路径改为先发 START STOP UNIT（`0xcb78`，opcode 0x1B，Power Condition=1/ACTIVE，返回值忽略）唤醒器件，再走 Device Descriptor / REQUEST SENSE / 带返回值检查的 START STOP；Sense 解析器（`0xbe30`，仍只对 key=6 重试）未改。
+
+**本机逐比特复算（stock `80a0b886…ed2fc4a1`，151,552 B）**
+- 指令核对：`0x0b008` stock `bl 0xca4c`(0x94000691) → 补丁 `mov w1,#1`(0x52800021)；`0x0b00c` stock `cbnz w0,…`(0x35fffd80) → 补丁 `bl 0xcb78`(0x940006db)；`0x0b000` `cmp w20,#0xd0`、`0x0b004` `b.ne 0xb078` 两态相同。
+- 被调函数核对：`0xca4c` 内 CDB 全零（opcode 0x00，且是唯一打出 `ufs_error_log: 28b` 的函数）；`0xcb78` 内 `mov w8,#0x1b`、`w19=w1`；`0xd704` 内 `cmp w9,#0xd0; b.eq` ✓。
+- 打完补丁后 `.text [0x0b000,0x0b400)` 1 KiB SHA = `b86dca99…ae9798`，与上游 patched 完全一致 ✓。
+- 29 个 vendor 驱动 PE 全量比对：27 个与上游 stock 逐字节一致；ClockDxe = 上游 patched `e92f2fec…`；UFSDxe 为我方 stock。本地多出 `RscDxe`/`RscRtDxe`（上游 `b0b17257…` FD 内不含）。
+- **未决差异**：我方 stock 与上游 patched 之间，除补丁块 `0x0b000` 外另有两个 4 KiB 块 `0x13000`、`0x14000` 不匹配；OS3/OS4 官方解包 UFSDxe 均为 `80a0b886`。已在 Issue #2 回帖请上游确认这两块是另有改动还是基线版本差异。我方补丁整 PE = `312bd113…e330a4`，不等于上游 `da42c0f6…`（即受这两块影响）。
+
+**fw23 产物（未上机，待相机确认后发车）**
+- 补丁脚本：`scripts/patch-ufs-wakeup.py`（`--apply/--revert/--status`，双向哈希校验，`.stock` 备份）。
+- FD `182156e2…eb00cd4`（3,145,728 B）；boot.img `88d1421c…fd1b545`；菜单版 `854d792c…da14c1`（186,738,688 B，Restart / Power off）。
+- 基线：uefi-houji@2f660c5 + Mu_Basecore cfb93724；重编前已 `git checkout -- .` 复位 MuPatch，清洗环境（去 PYTHONPATH/PYTHONPYCACHEPREFIX/PIP_CACHE_DIR/PYTHONUSERBASE），SSL_CERT_FILE 指向 brew ca-certificates。
+- 上游板级核对结论（供后续）：APRIORI 9 条/144 B 与公开 2f660c5 一致；70 条 gMemoryDescriptor + 42 条 gConfigurationDescriptor 与 MemoryMap/ConfigurationMap 一致；BootShim `ad33596a…` 相对原编 `140fdb81…` 仅 `_FillFrame`(0x124)/`_Delay`(0x148) 改 `ret`（去红屏闪烁）；`houji-bcb=recovery`、`houji-autoreboot=0`、`houji-cam=5` 为其本机调试开关；DTB 取自安卓运行期 `/sys/firmware/fdt`（961,025 B，含屏幕参数不入库）。
+- 预期：越过 UFSDxe 断言；若 `0x13000`/`0x14000` 两块差异引入新问题，再回查该两段反汇编。
