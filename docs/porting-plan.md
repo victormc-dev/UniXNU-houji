@@ -158,3 +158,17 @@
 - 假设 B：上游 patched UFSDxe 未解释块 `0x13000`/`0x14000` 正包含 RPMB/GPT listener 路径的容错或跳过改动；我方 stock 缺这两块才走到 listener 断言。已在 Issue #2 回帖请上游贴这两段反汇编。
 - 取证缺口：屏照上沿被裁，缺 ShmBridge/Scm/Tz 的 `Loading driver` 行与任何 `Failed to install ShmBridgeProtocol` 早段打印；下一轮需从上电起全程录像，保留 DXE 前半段日志。
 - 纪律：不得注释/禁用 UFSDxe 或 listener 绕断言；只修根因。
+
+### H 补遗（2027-01-02，两轮屏照：早段 DxeCore + 晚段 BDS/initrd）
+
+**晚段实测（本轮已走到 ramdisk 挂载）**
+- 晚段顺序：`SimpleTextInOutSerial → PrintDxe → ConPlatform → ConSplitter → GraphicsConsole → DiskIo → Partition → Fat → English → BasDxe` → `PrepareRfsProtection: Failed to Locate SCM Protocol, Status = Not Found` → `UniXNUDxe` → `UniXNU` → `HoujiInitrdDxe` → `[HOUJI INITRD] core63-screen-log1 scan 0x80000000-0xB0000000; bytes=0xB0000000 crc=0525501F`，多条 `grow … Success`；`GIULIA WIFI: prepare protocol v3 installed: Success`。
+- 该轮未在 RpmbListener 断言处 halt（已到 BDS/initrd），与 IMG_0838 那轮存在运行间差异；中段 vendor 驱动帧未拍到，无法判定 UFSDxe 本轮是否真的越过 listener。
+
+**两个 SCM/TZ 相关协议 GUID 区分（本地 dec 核对）**
+- `QcomScmProtocol` = `77ED108D-8524-4B8B-9D2E-34987AECB9C1`（QcomPkg.dec:66）；生产者 `ScmDxeCompat`；消费者含 TzDxeLA / UFSDxe / RfsProtectionLib。
+- `9c1eb71f-dd6c-4ed5-9f6a-5cc0ca789f16`：本地 dec 无定义，出现在 ShmBridge/Scm/Tz/UFS 四处；按 Shm 串 `"Failed to install ShmBridgeProtocol"` 疑似 **ShmBridgeProtocol**，生产者 `ShmBridgeDxeLA`（InstallProtocolInterface 调用尚未逐字节坐实，待补）。
+- `RfsProtection.c:118` Locate 的是 `QcomScmProtocol`；`EFI_ERROR` 后 L121 **直接 `return EFI_SUCCESS`**，属非致命告警，不 halt。
+- 依赖链推断：ShmBridge 产 ShmBridgeProtocol → ScmDxeCompat 依赖它构建 QcomScmProtocol → Tz/UFS/Rfs 消费；若 ShmBridge Start 失败，下游 SCM 协议整体缺失。仍需中段日志确认是哪一环 Start 失败。
+
+**取证缺口**：缺 Smem/Smp2p/CmdDb/Rpmh/Npa/Vcs/Clock/ICB/Shm/Scm/Tz/UFS 这一段 DXE 调度日志；下一轮须从上电起全程录像，保留中段帧。
