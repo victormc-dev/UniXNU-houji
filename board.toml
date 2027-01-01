@@ -122,7 +122,12 @@ max_image_bytes = 201326592
 [bootimg.image]
 # 硬件验证过的小米 14 (houji) Android boot.img v0 加载地址（Kizashi3 上机确认）：
 # kernel @ 0x10008000, ramdisk @ 0xa8000000（避开 UEFI FD @ 0xa2d00000 和 ramoops @ 0xa7000000）。
-header_version = 4
+# v0 是唯一能把下面三个地址交给 ABL 的头版本：v3/v4 头里没有 kernel_addr/ramdisk_addr 字段，
+# bootimg.py 对 header_version >= 3 也只传 header_version/os_version/os_patch_level/cmdline，
+# base/ramdisk_offset 会被丢弃，ABL 按 GKI 规则自己算落点，ramdisk 就不再落在 0xa8000000，
+# HoujiInitrdDxe 的固定扫描窗口必然报 payload not found。官方 bin/firmware/boot.img 的 v4
+# 是小米自己的 GKI 布局，与本项目的「BootShim+FD 当 kernel、payload 当 ramdisk」方案无关。
+header_version = 0
 base = 0x10000000
 kernel_offset = 0x8000
 ramdisk_offset = 0x98000000

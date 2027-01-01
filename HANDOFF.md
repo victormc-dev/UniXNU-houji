@@ -1,6 +1,6 @@
 # HANDOFF.md — houji macOS 27.3 移植交接
 
-<!-- HANDOFF-UPDATED: 2027-01-01T11:41:00+0800 -->
+<!-- HANDOFF-UPDATED: 2027-01-01T12:19:17+0800 -->
 <!--
 同步规则（由 .github/workflows/handoff-sync.yml + scripts/check-handoff.py 强制）：
 改 board.toml / feeds.toml / configs/** / patches/** / scripts/** 时，必须在同一提交里更新本文件，
@@ -16,13 +16,18 @@
 UEFI 固件（`SILICIUM_UEFI.fd` 3 145 728 B）→ payload（184 549 376 B）→ macOS Data 种子（`data.dbr` 20 951 184 B）→
 userdata 三段 → `boot/boot.img` 186 738 688 B、sha256 `eb03bbff4f389101…`。独立复解通过：kernel 段 gzip 解出
 3 146 080 B（BootShim 352 B + FD，`_FVH`@0x188），尾部追加 `houji.dtb` 1 000 144 B。
-**上机 `fastboot boot` 已实测但未通过**：传输 OKAY（182 362 KB / 4.2 s），设备 ≤48 s 回到 Android、
-`ro.boot.bootreason=bootloader`；`partition-size:boot=0x6000000`（96 MiB）、`unlocked=yes`、槽位 a。
-判别性证据（BootShim/FD 屏上日志）尚未取得，故失败点未定。
-已查出并修掉一处硬偏差：官方 `bin/firmware/boot.img` 与 sheng 基线都是 **boot 头 v4**，本仓库原为 v0；
-改 v4 后镜像 186 744 832 B（sha256 `93e8d87a2e3d1809…`），但重试时设备已落在受限 fastboot 状态
-（`boot` 与 `getvar product/partition-size/version` 均 `unknown command`/`GetVar Variable Not found`），
-需物理断电重进 bootloader 再验证。GPU 走 CPU 软渲染路径（`CONFIG_XNU_NATIVE_ADRENO` 仍关），显示/传感器/用户态 Metal 未做。
+**上机仍停在 UEFI 的 Initrd 扫描**。屏照（只作画面状态，不作结论依据）显示：BootShim + FD 正常执行、驱动逐个加载，
+`HoujiInitrdDxe` 打印 `scan 0xA8000000-0xB8000000; bytes=0xB000000 crc=0525501F` → 5 条 `grow` 全 `Success` →
+`payload not found; no XNU handoff` → `Error: Image at … start failed: Not Found` → 之后 vendor 栈
+`EnvDxeEnhanced / SmemDxe / ProjectInfoDxe / ULogDxe` 才加载 → `ASSERT_EFI_ERROR (Status = Not Found)` →
+`ASSERT DALModEnv.c +115: !EFI_ERROR (status)`。
+**头版本已改回 v0（v4 是误判，见 §3 #1）**：v3/v4 头没有 `kernel_addr/ramdisk_addr` 字段，`bootimg.py` 对
+`header_version >= 3` 也只传 `header_version/os_version/os_patch_level/cmdline`，`base/ramdisk_offset` 被丢弃，
+ABL 按 GKI 规则自己算落点，ramdisk 不会落在 `0xa8000000`，固定窗口必然扫空；Kizashi3 实机到桌面的配置正是 v0
+（`base 0x10000000 / kernel_offset 0x8000 / ramdisk_offset 0x98000000 / tags 0x100 / pagesize 2048`）。
+同一轮给 `HoujiInitrdDxe` 加了「先钉窗口、再扫描」与扫描失败时的窗口诊断（非零块数 / 首个非零地址 / 首个 `55AA` /
+首扇区标识），并把 `HoujiWifiInstall()` 挪到挂载之后。GPU 仍走 CPU 软渲染路径（`CONFIG_XNU_NATIVE_ADRENO` 仍关），
+显示/传感器/用户态 Metal 未做。
 
 ## 1. 基线与版本（只认这些）
 
@@ -115,7 +120,8 @@ userdata 三段 → `boot/boot.img` 186 738 688 B、sha256 `eb03bbff4f389101…`
 
 | # | 卡点 | 证据 | 下一步 |
 |---|---|---|---|
-| 1 | **boot.img 未上机验证** | 产物已生成但未 `fastboot boot` | 连机 `fastboot boot` 抓串口/屏照日志，按 §7 证据纪律取最后一次轮次 |
+| 1 | **上机停在 Initrd 扫描（payload not found）** | 屏照：`scan 0xA8000000-0xB8000000` 后 `payload not found`；此前一手把 `header_version` 改成 4，v4 头不携带 ramdisk 落点 | 已回退 v0；本机重编后 `fastboot boot`，按新诊断行判读：`window empty` = ABL 没往这放（查头版本/地址），`first55AA` 非空却被拒 = 标识/校验问题 |
+| 1c | DXE dispatch 顺序：自定义驱动抢在 vendor 平台栈之前 | 屏照：`HoujiInitrdDxe` 先于 `EnvDxeEnhanced/SmemDxe/ProjectInfoDxe/ULogDxe` dispatch，失败后 `DALModEnv.c +115` 断言 | 已把 `HoujiWifiInstall()` 挪到挂载之后；要彻底排除就一次只改一个变量：给 `HoujiInitrdDxe.inf` 的 `[Depex]` 加平台协议（如 SMEM），或把挂载挪进 `DarwinBoot`。`DALModEnv` 是闭源 vendor 模块，改不了 |
 | 1b | CI 通道不可用（仅作旁证） | 7 次派发仅 1 次抢到 runner | 本机 Mac 已可完整构建，CI 不再是主路径 |
 | 2 | GPU/Iris archive 无法在 CI 构建 | `build-houji-gpu.py:check_inputs()` 要求 `.cache/firmware/gpu/{gmu_gen70900.bin,gen70900_sqe.fw,gen70900_zap.mbn}`；`build-houji-iris.py` 要求 `.cache/firmware/video` | 从 houji stock vendor 分区提取后放入（或以 `UNIXNU_GPU_FIRMWARE_DIR` / `UNIXNU_VIDEO_FIRMWARE_DIR` 指向），再把条目加回 `board.toml` archives 与 defconfig |
 | 3 | `build-houji-usb.py` | Kizashi3 版为 iOS 18 ABI | 按 26C5035r ABI 校准 |
@@ -154,7 +160,7 @@ HANDOFF.md                 # 本文件
 
 | 文件 | sha256 |
 |---|---|
-| `board.toml` | `9e278810acc2fbe6feda505d7fa99b009b29a2280f236bdf5f9b68cf9dbcc193` |
+| `board.toml` | `6e8816a4312c7c88a22b8277b709a6ae61cada2440b9324d09a784a183ad83f7` |
 | `configs/houji_macos_defconfig` | `053e16f147235955abaf121e506008558f15c6a3dfd212d67e8e3ebaef58b221` |
 | `feeds.toml` | `0d706b0fc4695ecb5729e092c5071dc6b7d3a8d9cadad86d83f43b4fe10e32d6` |
 | `patches/xnu-12377/series` | `4ca828cde214a5f33dd18f176e757f5ae88be7436a139ea2ae8f8d49387b2308` |
@@ -218,6 +224,7 @@ gh workflow run macos.yml --repo victormc-dev/UniXNU --ref main \
 | `2027-01-01T11:02:40` | 自复核：22G100 跳过判定改为读 board.os_profile（带 why 留痕）|
 | `2027-01-01T11:20:00` | 上机 `fastboot boot` 实测：传输 OKAY，回到 Android（bootreason=bootloader），待屏照定位 |
 | `2027-01-01T11:41:00` | 头版本改 v4（官方/基线一致）+ 修上游 v3/v4 校验偏移；受限 fastboot 状态待断电重试 |
+| `2027-01-01T12:19:17` | 头版本回退 v0（v4 判定反转）+ InitrdDxe 窗口钉住与失败诊断 |
 
 ## 7. 证据纪律
 

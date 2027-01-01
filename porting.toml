@@ -111,3 +111,10 @@
 - 解决什么问题：(1) 本板 ABL 面对 v0 旧版头会把镜像当成 legacy 处理，与官方/基线都不一致——这是本轮上机失败前最硬的一处配置偏差；(2) 修上游校验 bug 后 v4 打包能通过「解包逐段比对」（gzip+FD+追加 dtb 全等、ramdisk 字节全等），否则 v4 线根本出不了镜像
 - 文件：board.toml / scripts/unixnu/bootimg.py（fork 侧）
 - 结果：v4 镜像头 `hv=4 ksize=2186993 rsize=184549376 gzip@4096`；再次 `fastboot boot` 返回 `FAILED (remote: 'unknown command')`——设备此时 `fastboot devices` 有响应、`current-slot` 可读，但 `product`/`partition-size:boot`/`version` 全部 `GetVar Variable Not found`，说明上机失败后 ABL 落在受限 fastboot 状态，需物理断电重进 bootloader 才能重试；本轮未拿到 v4 的上机结论
+
+## 2027-01-01T12:19:17+0800
+- 改了什么：(1) `board.toml` 的 `[bootimg.image].header_version` 从 4 回退到 0，并把「v4 为何必然扫空」写进注释；(2) `uefi-houji` 的 `HoujiInitrdDxe.c` 新增 `PinStagingWindow()`（用 `AllocatePages(AllocateAddress)` 在扫描前把 `0xA8000000-0xB8000000` 钉住）与 `DiagnoseWindow()`（扫描失败时打印窗口非零块数/首个非零地址/首个 `55AA` 地址/首扇区标识），并把 `HoujiWifiInstall()` 从入口第一句挪到挂载之后
+- 对照什么：Kizashi3/UniXNU-houji `board.toml` 的 `[bootimg.image]`（`header_version = 0`、`base 0x10000000`、`ramdisk_offset 0x98000000`、`pagesize 2048`，实机到桌面）；`scripts/unixnu/bootimg.py:159` 对 `header_version >= 3` 只传四个字段，`:21` 的 `DEFAULTS` 里才有 `base/kernel_offset/ramdisk_offset/tags_offset/pagesize`；`uefi-houji` 驱动源码里 `HOUJI_SCAN_START/END` 与 `LooksLikePayloadFAT` 的判据；屏照尾部逐字读出 `ASSERT DALModEnv.c +115: !EFI_ERROR (status)`（只作画面状态）
+- 解决什么问题：v4 头没有 `kernel_addr/ramdisk_addr` 字段，ABL 不会把 ramdisk 放到 `0xa8000000`，固定窗口必然报 `payload not found`——这是上一轮把「官方 boot.img 头版本=4」误当基线导致的；同时补上两个可判读的观测点，把「ABL 没放」与「放到了但被拒」区分开，并消除「早于本驱动 dispatch 的驱动把窗口当可分配内存拿走」这一隐患
+- 文件：board.toml / HANDOFF.md（uefi-houji 仓：`Platforms/Xiaomi/houjiPkg/Drivers/HoujiInitrdDxe/HoujiInitrdDxe.c`）
+- 结果：board.toml sha256 `6e8816a4312c7c88a22b8277b709a6ae61cada2440b9324d09a784a183ad83f7`；驱动侧只加观测与顺序调整，判据常量（`HOUJI_PAYLOAD_BYTES 0xb000000`、`HOUJI_PAYLOAD_CRC32 0x0525501f`、扫描窗口）未动；**未重编、未上机**（Mac mini 离线），结论待 `fastboot boot` 后的诊断行判读
