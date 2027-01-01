@@ -53,7 +53,7 @@ size_t native_aks_device_id(uint8_t *out, size_t capacity)
 }
 }
 
-#include <mach/vm_types.h>
-extern "C" bool ml_static_mfree_prepare(vm_offset_t, vm_size_t) {
-    return false;
-}
+/* 2027-01-01: 删除本地占位实现 ml_static_mfree_prepare()（原为 return false）。
+ * 对照 UniXNU-sheng @ macos-27.3-26C5035r：osfmk/arm64/machine_routines.c 已有真实实现，
+ * 两侧同时定义会导致 ld: duplicate symbol。此处改为直接使用上游实现，不再重复造。
+ */

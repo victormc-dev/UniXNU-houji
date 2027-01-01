@@ -1,6 +1,6 @@
 # HANDOFF.md — houji macOS 27.3 移植交接
 
-<!-- HANDOFF-UPDATED: 2027-01-01T07:38:00+0800 -->
+<!-- HANDOFF-UPDATED: 2027-01-01T10:45:09+0800 -->
 <!--
 同步规则（由 .github/workflows/handoff-sync.yml + scripts/check-handoff.py 强制）：
 改 board.toml / feeds.toml / configs/** / patches/** / scripts/** 时，必须在同一提交里更新本文件，
@@ -12,9 +12,11 @@
 
 ## 0. 一句话现状
 
-板级资产 + macOS 27.3 配置框架 + **8 个 xnu-12377 板级补丁**已完成并通过本地 `git apply --check`；
-GPU 内核侧补丁定稿（5 启用 / 2 禁用）。构建链已打通到「XNU 源码编译」这一步，**尚未拿到一次成功的 kernel 编译产物**，
-当前唯一外部卡点是 GitHub macOS arm64 runner 抢不到机器；本地 Linux 内核编译因本机资源不足不可行。
+**整条链已在本机 Mac mini arm64 上打通并产出 boot.img**：kernel 预链接（`kernel.macho` 143 065 088 B）→
+UEFI 固件（`SILICIUM_UEFI.fd` 3 145 728 B）→ payload（184 549 376 B）→ macOS Data 种子（`data.dbr` 20 951 184 B）→
+userdata 三段 → `boot/boot.img` 186 738 688 B、sha256 `eb03bbff4f389101…`。独立复解通过：kernel 段 gzip 解出
+3 146 080 B（BootShim 352 B + FD，`_FVH`@0x188），尾部追加 `houji.dtb` 1 000 144 B。
+**尚未上机 `fastboot boot`**；GPU 走 CPU 软渲染路径（`CONFIG_XNU_NATIVE_ADRENO` 仍关），显示/传感器/用户态 Metal 未做。
 
 ## 1. 基线与版本（只认这些）
 
@@ -82,11 +84,30 @@ GPU 内核侧补丁定稿（5 启用 / 2 禁用）。构建链已打通到「XNU
 - 派发参数：`device_repository=victormc-dev/UniXNU-houji`、`device_ref=master`、`defconfig=houji_macos_defconfig`、`steps=kernel`、`xcode=26.6`、`os=macos-27`
 - 7 次派发仅 1 次抢到 runner（`52988278951`，失败在自测）；其余被取消，注解原文 `The job was not acquired by Runner of type hosted even after multiple attempts`
 
+### 2.5 构建链产物（本机 macOS arm64，2027-01-01 打通）
+
+| 阶段 | 产物 | 尺寸 | sha256（前 16） |
+|---|---|---|---|
+| kernel | `out/…/kernel/kernel.macho` | 143 065 088 | `d785d090add8b0ba` |
+| firmware | `uefi-houji/Build/houjiPkg/DEBUG_CLANGPDB/FV/SILICIUM_UEFI.fd` | 3 145 728 | `fcb115fdba3d6fc3` |
+| payload | `out/…/payload/payload.img` | 184 549 376 | `078986078556a4e5` |
+| runtime | `out/…/runtime/data.dbr`（100 GiB 容器 / `first_install=true`） | 20 951 184 | `2d906184d8dd0670` |
+| boot | `out/…/boot/boot.img` | 186 738 688 | `eb03bbff4f389101` |
+
+复解校验（独立脚本，非打包器自检）：`ANDROID!` page=2048，kernel_size 2 186 993 为 raw gzip（`1f8b08`，非单字节魔数），
+`zlib.decompressobj(31)` → 3 146 080 B，`_FVH` 在 +0x160（FD 起点），FV 长 3 145 728 = `FD_SIZE`；`unused_data` 恰好
+1 000 144 B = `houji.dtb`，与 `board.toml` 的 `dtb` 指向同一文件（sha256 `de390458061540e5…`）。
+
+两条**本机专属**前置条件（换机必踩）：edk2 `BaseTools` 的 make 无法处理含空格的环境变量
+（`PYTHONPATH=/Applications/Doubao 2.app/…`），必须用清洗环境跑；`hdiutil attach -mountpoint` 自定义挂载点被系统拒绝，
+`build-houji-runtime.py` 改用 `-plist` 解析真实挂载点。
+
 ## 3. 未完成 / 卡点
 
 | # | 卡点 | 证据 | 下一步 |
 |---|---|---|---|
-| 1 | **kernel 未编译成功过一次** | 7 次 CI 派发无一次进入 Build kernel | 继续重试派发（macos-26 排队抽签）；或改 Ubuntu workflow 走 `scripts/linux/setup-toolchain.py`（风险：上游该路径标注为 iOS 17 arm64 目标，macOS 27.3/arm64e 剖面未验证）|
+| 1 | **boot.img 未上机验证** | 产物已生成但未 `fastboot boot` | 连机 `fastboot boot` 抓串口/屏照日志，按 §7 证据纪律取最后一次轮次 |
+| 1b | CI 通道不可用（仅作旁证） | 7 次派发仅 1 次抢到 runner | 本机 Mac 已可完整构建，CI 不再是主路径 |
 | 2 | GPU/Iris archive 无法在 CI 构建 | `build-houji-gpu.py:check_inputs()` 要求 `.cache/firmware/gpu/{gmu_gen70900.bin,gen70900_sqe.fw,gen70900_zap.mbn}`；`build-houji-iris.py` 要求 `.cache/firmware/video` | 从 houji stock vendor 分区提取后放入（或以 `UNIXNU_GPU_FIRMWARE_DIR` / `UNIXNU_VIDEO_FIRMWARE_DIR` 指向），再把条目加回 `board.toml` archives 与 defconfig |
 | 3 | `build-houji-usb.py` | Kizashi3 版为 iOS 18 ABI | 按 26C5035r ABI 校准 |
 | 4 | `build-houji-display-hid.py` | DPU 10.0 vs sheng DPU 9.0 | 完成 DPU 10 适配 |
@@ -183,6 +204,8 @@ gh workflow run macos.yml --repo victormc-dev/UniXNU --ref main \
 | `2026-12-31T22:54:48` | 预检修 4 处阻断（feeds/components/archives/缓存）|
 | `2026-12-31T23:33:48` | 收敛最小 boot 集，剔除固件依赖 archive |
 | `2026-01-01T00:32:00` | 记录 CI 派发实测与 runner 容量阻塞 |
+| `2027-01-01T07:38:00` | 建 HANDOFF.md + 机器强制同步（CI handoff-sync）|
+| `2027-01-01T10:45:09` | 本机打通全链：UEFI Binaries/Zap 生成 → FD → payload → data.dbr → userdata → boot.img |
 
 ## 7. 证据纪律
 

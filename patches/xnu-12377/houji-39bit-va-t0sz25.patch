@@ -1,11 +1,12 @@
 # houji-39bit-va-t0sz25.patch
 # arm64e 保留 39-bit VA / T0SZ=T1SZ=25，避免 PAC 位 38 泄漏
+# 2027-01-01 重新生成：原 hunk 尾上下文是 "#ifndef ASSEMBLER"，被 native-arm-pan.patch
+# 插入的 PAN 段打断；此处按 PAN 段之后的真实上下文重写（二进制产物不变）。
 
 diff --git a/pexpert/pexpert/arm64/BCM2837.h b/pexpert/pexpert/arm64/BCM2837.h
-index d0cd08cb..6e26f367 100644
 --- a/pexpert/pexpert/arm64/BCM2837.h
 +++ b/pexpert/pexpert/arm64/BCM2837.h
-@@ -16,7 +17,9 @@
+@@ -17,6 +17,8 @@
  #define __ARM_VFP__               4
  #define __ARM_COHERENT_CACHE__    1
  #define __ARM_DEBUG__             7
@@ -13,5 +14,4 @@ index d0cd08cb..6e26f367 100644
  #define __ARM64_PMAP_SUBPAGE_L1__ 1
 +#endif
  
- #ifndef ASSEMBLER
- #define PLATFORM_PANIC_LOG_DISABLED
+ /* Native ARMv8.1+ targets select PAN explicitly; the original A53 target has none. */

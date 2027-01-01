@@ -1,0 +1,62 @@
+{
+  "status": "source-bound data only; not loaded or authenticated",
+  "generator": "scripts/make-gpu-zap-assets.py",
+  "source": "/Volumes/unixnu/r1-kernel-mac/UniXNU-houji/.cache/firmware/gpu/gen70900_zap.mbn",
+  "source_bytes": 12088,
+  "source_sha256": "68cf5e26e0eb93c2ef9adc84df86c05428aee10b762e81b014d3e98fc3491605",
+  "metadata": {
+    "bytes": 4044,
+    "sha256": "162bfca9db8430c09a76239ba6db8d8f230360f4cb27ae297bb6201f2b7b2258",
+    "crc32_ieee": "a5b1cee3",
+    "layout": "ELF header/program-header bytes [0,148) + hash bytes [8192,12088)"
+  },
+  "segment": {
+    "bytes": 1072,
+    "sha256": "bb8e56248f7ae112e8df6a1a365afe616ab24f9faf330b4b94115b3d7efa998f",
+    "crc32_ieee": "ef6cc69b",
+    "file_offset": 4096,
+    "relocated_destination": 2601099264,
+    "bss_bytes": 0
+  },
+  "reservation": {
+    "base": 2601099264,
+    "bytes": 8192,
+    "load_span": 4096,
+    "pas_id": 13,
+    "relocatable": true
+  },
+  "program_headers": [
+    {
+      "type": 0,
+      "offset": 0,
+      "vaddr": 0,
+      "paddr": 0,
+      "filesz": 148,
+      "memsz": 0,
+      "flags": 117440512,
+      "align": 0
+    },
+    {
+      "type": 1,
+      "offset": 4096,
+      "vaddr": 4096,
+      "paddr": 4096,
+      "filesz": 1072,
+      "memsz": 1072,
+      "flags": 134217735,
+      "align": 1048576
+    },
+    {
+      "type": 0,
+      "offset": 8192,
+      "vaddr": 0,
+      "paddr": 0,
+      "filesz": 3896,
+      "memsz": 3896,
+      "flags": 33554432,
+      "align": 4096
+    }
+  ],
+  "header_sha256": "a1490b60ee7845ec83a7992156cc30477f75cb2ebaf5e08d330248dd29ddf1a8",
+  "runtime_writes_or_calls": false
+}

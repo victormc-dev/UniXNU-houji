@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 
@@ -171,19 +172,47 @@ def main() -> None:
             if src_sc.is_file():
                 shutil.copy2(src_sc, output_path.with_suffix(suffix))
 
-        print("=== [houji-prelink 2/4] 4K AMFI + CoreTrust patch ===", flush=True)
-        run_checked([sys.executable, str(device_dir / "scripts/patch-22G100-4k-amfi.py"), str(k_pre), str(k_amfi)])
+        # 2027-01-01: macOS 27.3 (26C5035r) 线跳过阶段 2/3。
+        # 二者硬编码 iOS 18.6.2 (22G100) 的 AMFI VA（0xfffffff0091c0120、0xfffffff0091b59b8），
+        # macOS 的 AMFI 不在这些地址；4 KiB 栈位移问题已由 XnuPrelink reviewed site
+        # （fixtures/fileset-26C5035r-symbols.json 把 AMFI 唯一的 PAGE_SHIFT_CONST GOT 槽
+        # 重绑到内核导出的 unixnu_kernel_stack_shift）解决。
+        target_os = (os.environ.get("UNIXNU_TARGET_OS") or os.environ.get("UNIXNU_OS") or "").lower()
+        if not target_os:
+            os_profile = os.environ.get("UNIXNU_OS_PROFILE", "")
+            if os_profile:
+                try:
+                    target_os = tomllib.loads(Path(os_profile).read_text()).get("name", "").lower()
+                except Exception:
+                    target_os = ""
+        ios_ver = os.environ.get("UNIXNU_IOS_VERSION", "")
+        skip_ios18_stages = (os.environ.get("UNIXNU_XNU_TARGET", "").lower() == "macosx"
+                             or target_os.startswith("macos")
+                             or not ios_ver.startswith("18"))
+        print(f"=== [houji-prelink] target_os={target_os!r} "
+              f"xnu_target={os.environ.get('UNIXNU_XNU_TARGET')!r} ios={ios_ver!r} "
+              f"skip22G100={skip_ios18_stages}", flush=True)
+        if skip_ios18_stages:
+            print("=== [houji-prelink 2/4] skip 22G100 AMFI/CoreTrust (macOS line: XnuPrelink reviewed site) ===", flush=True)
+            k_amfi = k_pre
+            print("=== [houji-prelink 3/4] skip 22G100 Edge-Latch (macOS line) ===", flush=True)
+            k_edge = k_amfi
+            cur = k_edge
+        else:
+            print("=== [houji-prelink 2/4] 4K AMFI + CoreTrust patch ===", flush=True)
+            run_checked([sys.executable, str(device_dir / "scripts/patch-22G100-4k-amfi.py"), str(k_pre), str(k_amfi)])
 
-        print("=== [houji-prelink 3/4] 22G100 Edge-Latch patch (hard assert) ===", flush=True)
-        r_edge = run_checked([
-            sys.executable, str(device_dir / "scripts/patch-22g100-edge-latch.py"),
-            "--sym-kernel", str(kernel_path),
-            str(k_amfi), str(k_edge),
-        ], capture=True)
-        if "PASS:" not in r_edge.stdout:
-            raise SystemExit("ABORT: patch-22g100-edge-latch.py did not report PASS!")
+        if not skip_ios18_stages:
+            print("=== [houji-prelink 3/4] 22G100 Edge-Latch patch (hard assert) ===", flush=True)
+            r_edge = run_checked([
+                sys.executable, str(device_dir / "scripts/patch-22g100-edge-latch.py"),
+                "--sym-kernel", str(kernel_path),
+                str(k_amfi), str(k_edge),
+            ], capture=True)
+            if "PASS:" not in r_edge.stdout:
+                raise SystemExit("ABORT: patch-22g100-edge-latch.py did not report PASS!")
 
-        cur = k_edge
+            cur = k_edge
         wifi_cands = [
             os.environ.get("HOUJI_WIFI_GWFW", ""),
             str(device_dir / ".cache/firmware/wifi/houji-wcn7850.gwfw"),

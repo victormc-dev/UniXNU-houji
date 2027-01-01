@@ -1,0 +1,28 @@
+--- a/osfmk/kern/stack.c
++++ b/osfmk/kern/stack.c
+@@ -82,4 +82,9 @@
+ SECURITY_READ_ONLY_LATE(vm_offset_t)         kernel_stack_size;
+ SECURITY_READ_ONLY_LATE(vm_offset_t)         kernel_stack_mask;
++
++/* UniXNU houji: log2 of the kernel stack size, published as a data object so the
++ * prelink site for 26C5035r can rebind AppleMobileFileIntegrity's only
++ * PAGE_SHIFT_CONST GOT slot to it instead of the 4 KiB page shift. */
++unsigned int                                   unixnu_kernel_stack_shift;
+ vm_offset_t                                  kernel_stack_depth_max;
+ 
+@@ -176,5 +176,15 @@
+ 		    (void *) kernel_stack_size, PAGE_SIZE);
+ 	}
+ 
+ 	stack_addr_mask = roundup_pow2(kernel_stack_size) - 1;
++	{
++		vm_offset_t stack_bytes = kernel_stack_size;
++		unsigned int shift = 0;
++
++		while ((1ul << shift) < stack_bytes) {
++			shift++;
++		}
++		unixnu_kernel_stack_shift = shift;
++	}
++
+ 	kernel_stack_mask = ~stack_addr_mask;

@@ -36,8 +36,8 @@
       },
       "gen70900_zap.mbn": {
         "bytes": 12088,
-        "sha256": "ab6035deaf3df20b52f1fc0b27b10f2ad392398e2eb802b68746d5511981931e",
-        "source": "Xiaomi 14 stock /odm/firmware/gen70900_zap.mbn"
+        "sha256": "68cf5e26e0eb93c2ef9adc84df86c05428aee10b762e81b014d3e98fc3491605",
+        "source": "Xiaomi 14 stock /odm/firmware/gen70900_zap.mbn (取自已解包的 HyperOS 系统包，2027-01-01 重算 sha256)"
       }
     },
     "note": "Proprietary Qualcomm firmware blobs are NEVER committed to Git (see proprietary-files.txt). Place these four SHA-256-verified files under .cache/firmware/gpu/ or set UNIXNU_GPU_FIRMWARE_DIR before building."

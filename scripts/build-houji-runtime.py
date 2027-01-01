@@ -17,6 +17,7 @@ import json
 import os
 import re
 import struct
+import plistlib
 import subprocess
 import sys
 import zlib
@@ -105,6 +106,26 @@ def resolve_nativemetal_source(tree: Path, unixnu_root: Path, device: Path) -> P
     raise SystemExit(f"NativeMetal checkout not found (checked {cands}); set NATIVE_METAL_DIR")
 
 
+def attach_dmg_readonly(image: Path) -> tuple[str, str]:
+    """Attach a DMG read-only at the system-chosen mount point and return (mount_point, dev_entry).
+
+    2027-01-01: `hdiutil attach -mountpoint <路径>` 在自定义路径上返回「权限被拒绝」（默认挂载点正常），
+    因此改为不使用 -mountpoint，交给系统选点，再用 -plist 解析真实挂载点。
+    """
+    out = subprocess.run(
+        ["hdiutil", "attach", "-readonly", "-nobrowse", "-plist", str(image)],
+        capture_output=True, text=True, check=True).stdout
+    mount, dev = None, None
+    entities = plistlib.loads(out.encode()).get("system-entities", [])
+    for entity in entities:
+        if entity.get("mount-point") and mount is None:
+            mount = entity["mount-point"]
+            dev = entity.get("dev-entry")
+    if not mount:
+        raise SystemExit(f"hdiutil attach produced no mount point for {image}")
+    return mount, dev or image.name
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--request", type=Path, required=True)
@@ -122,27 +143,65 @@ def main() -> None:
         if not req.get("init_data"):
             raise SystemExit(f"Missing Data seed {data_path} and init_data is false")
         os_dmg = Path(req["os_image"]).resolve()
-        mnt = out_dir / "os-mount"
-        mnt.mkdir(parents=True, exist_ok=True)
-        try:
-            subprocess.run(["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", str(mnt), str(os_dmg)], check=True)
-            cmd = [
-                sys.executable, str(tree / "scripts/make-data-seed.py"),
-                str(mnt), str(data_path),
+        if str(req.get("target", "")).lower().startswith("macos"):
+            # 2027-01-01: macOS 27.3 线的 Data 种子走官方 make-macos-data-seed.py
+            # （从系统卷 /System/Library/Templates/Data 生成），而不是 iOS 的 make-data-seed.py。
+            # 后者要求挂载卷里有 /private/var，而 UniversalMac_27.3_26C5035r 的 OS dmg
+            # 只有 System 卷（UUID 84581E99-85BE-4957-AC53-2947E887B3E4），必然报
+            # "not an IPSW OS volume"。macOS 种子脚本要求 root 以保留模板属主。
+            seed_cmd = [
+                sys.executable, str(tree / "scripts/make-macos-data-seed.py"),
+                str(os_dmg), str(data_path),
                 "--gib", str(req.get("data_gib", 100)),
-                "--build", str(req.get("build", "22G100")),
+                "--skip-setup",
             ]
-            if req.get("skip_setup", True):
-                cmd.append("--skip-setup")
-            subprocess.run(cmd, check=True)
-        finally:
-            subprocess.run(["hdiutil", "detach", str(mnt), "-force"], check=False)
+            volume_uuid = req.get("data_volume_uuid")
+            if volume_uuid:
+                seed_cmd += ["--volume-uuid", str(volume_uuid)]
+            if os.geteuid() != 0:
+                raise SystemExit(
+                    "macOS Data seed needs root (owner preservation). Run once with sudo:\n  "
+                    + " ".join(seed_cmd))
+            subprocess.run(seed_cmd, check=True)
+        else:
+            mnt = out_dir / "os-mount"
+            mnt.mkdir(parents=True, exist_ok=True)
+            try:
+                mount_point, mount_dev = attach_dmg_readonly(os_dmg)
+                mnt = Path(mount_point)
+                cmd = [
+                    sys.executable, str(tree / "scripts/make-data-seed.py"),
+                    str(mnt), str(data_path),
+                    "--gib", str(req.get("data_gib", 100)),
+                    "--build", str(req.get("build", "22G100")),
+                ]
+                if req.get("skip_setup", True):
+                    cmd.append("--skip-setup")
+                subprocess.run(cmd, check=True)
+            finally:
+                subprocess.run(["hdiutil", "detach", str(mount_dev), "-force"], check=False)
 
     if req.get("gpu_addon") and req.get("trust_cache"):
         generated = {
             "data_ramdisk": str(data_path),
             "gpu_addon": str(Path(req["gpu_addon"]).resolve()),
             "trust_cache": str(Path(req["trust_cache"]).resolve()),
+        }
+        (out_dir / "generated.json").write_text(json.dumps(generated, indent=2) + "\n")
+        return
+
+    # 2027-01-01: macOS 27.3 线暂不产用户态 Metal bundle。
+    # 原因：patches/drivers/NativeMetal/0005-houji-ios18-nativemetal-v2.patch 针对 iOS 18 的
+    # NativeMetal 版本，对上游 HEAD 有 17/79 个 hunk 上下文失效（air_cache.cpp 2/2、
+    # air_to_nir_cabi.cpp 1/2、emitter.cpp 1/7）。内核侧 Adreno 750 驱动照常编入，
+    # 用户态 Metal 待按上游 HEAD 重生成补丁后再接。可用 HOUJI_NATIVEMETAL=1 强制试跑。
+    if (str(req.get("target", "")).lower().startswith("macos")
+            and os.environ.get("HOUJI_NATIVEMETAL", "0") != "1"):
+        print("=== [runtime] skip NativeAdrenoMetal bundle (macOS line: 0005 patch targets iOS 18 NativeMetal) ===", flush=True)
+        generated = {
+            "data_ramdisk": str(data_path),
+            "trust_cache": str(Path(req["trust_cache"]).resolve()) if req.get("trust_cache") else "",
+            "gpu_addon": str(Path(req["gpu_addon"]).resolve()) if req.get("gpu_addon") else "",
         }
         (out_dir / "generated.json").write_text(json.dumps(generated, indent=2) + "\n")
         return
@@ -252,7 +311,8 @@ def main() -> None:
             if stock_btd is None and req.get("os_image") and Path(req["os_image"]).is_file():
                 mnt_bt = out_dir / "os-mount-bt"
                 mnt_bt.mkdir(parents=True, exist_ok=True)
-                subprocess.run(["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", str(mnt_bt), str(Path(req["os_image"]).resolve())], check=True)
+                mount_point_bt, mount_dev_bt = attach_dmg_readonly(Path(req["os_image"]).resolve())
+                mnt_bt = Path(mount_point_bt)
                 cand = mnt_bt / "usr/sbin/bluetoothd"
                 if cand.is_file():
                     stock_btd = cand
@@ -280,7 +340,7 @@ def main() -> None:
                 print("NOTE: stock 22G100 bluetoothd not supplied (os_image/HOUJI_STOCK_BLUETOOTHD); skipping Type0 bluetoothd patch", flush=True)
         finally:
             if mnt_bt is not None:
-                subprocess.run(["hdiutil", "detach", str(mnt_bt), "-force"], check=False)
+                subprocess.run(["hdiutil", "detach", str(mount_dev_bt), "-force"], check=False)
 
     voap_src = device / req.get("voap_source", "userland/HoujiVoiceOnAp.cpp")
     voap_dylib = out_dir / "HoujiVoiceOnAp.dylib"

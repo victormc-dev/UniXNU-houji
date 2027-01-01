@@ -8,3 +8,4 @@ houji-msgbuf-16m.patch
 houji-persistent-early-log.patch
 houji-con-ring.patch
 source-storage-runtime.patch
+houji-amfi-stack-shift.patch

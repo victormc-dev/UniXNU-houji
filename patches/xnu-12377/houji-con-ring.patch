@@ -1,11 +1,11 @@
 # houji-con-ring.patch
 # video-console 字节捕获到 4MiB ring + panic 时不自旋锁
+# 2027-01-01 重生成：主仓库 boot_progress 补丁占用了原上下文；本次按函数整体替换，语义未改。
 
 diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
-index 648cb704..bf39c8dd 100644
 --- a/osfmk/console/video_console.c
 +++ b/osfmk/console/video_console.c
-@@ -1227,11 +1227,65 @@ gc_update_color(int color, boolean_t fore)
+@@ -1228,12 +1228,66 @@
  	gc_ops.update_color(color, fore);
  }
  
@@ -19,7 +19,8 @@ index 648cb704..bf39c8dd 100644
 +void houji_con_ring_info(char **buf, uint32_t *size, uint32_t *pos,
 +    uint64_t *total);
 +
-+void
+ void
+-vcputc_options(char c, __unused bool poll)
 +houji_con_ring_info(char **buf, uint32_t *size, uint32_t *pos, uint64_t *total)
 +{
 +	if (buf) *buf = unixnu_con_ring_buf;
@@ -42,8 +43,7 @@ index 648cb704..bf39c8dd 100644
 +	unixnu_con_ring_total++;
 +}
 +
- void
--vcputc_options(char c, __unused bool poll)
++void
 +vcputc_options(char c, bool poll)
  {
 +	houji_con_ring_putc(c);
@@ -62,6 +62,7 @@ index 648cb704..bf39c8dd 100644
 +		}
 +	}
 +
+ 	if (boot_progress_active()) { boot_progress_putc(c); return; }
  	if (gc_initialized && gc_enabled) {
 -		VCPUTC_LOCK_LOCK();
 +		/* houji: never spin during panic/debugger poll when another core may have halted holding it. */
@@ -73,7 +74,7 @@ index 648cb704..bf39c8dd 100644
  		if (gc_enabled) {
  			gc_hide_cursor(gc_x, gc_y);
  			gc_putchar(c);
-@@ -1240,7 +1294,9 @@ vcputc_options(char c, __unused bool poll)
+@@ -1242,7 +1296,9 @@
  #if SCHED_HYGIENE_DEBUG
  		abandon_preemption_disable_measurement();
  #endif /* SCHED_HYGIENE_DEBUG */

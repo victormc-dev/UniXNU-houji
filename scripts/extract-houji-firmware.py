@@ -721,7 +721,19 @@ def main() -> int:
     ap.add_argument("--mpss", action="store_true", help="Also stage MPSS and its DTB in the firmware cache")
     ap.add_argument("--mpss-dir", type=Path, help="Only prepare MPSS from an extracted stock image/ directory")
     ap.add_argument("--video-only", action="store_true", help="Extract only Iris33 vpu33_4v.mbn from super.img")
+    ap.add_argument("--dtb-only", nargs=2, metavar=("VENDOR_BOOT", "DTBO"), type=Path,
+                    help="Only rebuild houji.dtb from an already extracted vendor_boot.img + dtbo.img")
     args = ap.parse_args()
+    if args.dtb_only:
+        vendor_boot, dtbo = (path.resolve() for path in args.dtb_only)
+        for path in (vendor_boot, dtbo):
+            if not path.is_file():
+                raise SystemExit(f"missing input image: {path}")
+        device = args.device.resolve()
+        board = tomllib.load((device / "board.toml").open("rb"))
+        out_dtb = device / board.get("bootimg", {}).get("dtb", "build/houji/houji.dtb")
+        print(json.dumps(build_houji_dtb(vendor_boot, dtbo, out_dtb), indent=2))
+        return 0
     if args.mpss_dir:
         print(json.dumps(prepare_mpss(args.mpss_dir, args.device / ".cache/firmware/modem"), indent=2))
         return 0

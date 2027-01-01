@@ -16,7 +16,25 @@ from pathlib import Path
 DEVICE_ROOT = Path(__file__).resolve().parents[1]
 
 
+# 2027-01-01: 设备仓库里的 patches/unixnu/000* 是 iOS 18.6.2 (22G100) 线专用脚本补丁，
+# macOS 27.3 (26C5035r) 线已有等价实现（XnuPrelink fixtures / make-macos-data-seed 等），
+# 强行应用会半套用并留下 .rej（0003 的 4 个 hunk 里 1 个属于 iOS 18 代码路径）。
+IOS18_ONLY_PATCHES = {
+    "0001-unixnu-ios18-scripts.patch",
+    "0002-unixnu-ios18-pipeline.patch",
+    "0003-unixnu-ios18-fileset-ref-stubs.patch",
+}
+
+
+def is_macos_line() -> bool:
+    return (os.environ.get("UNIXNU_XNU_TARGET", "").lower() == "macosx"
+            or "macos" in os.environ.get("UNIXNU_OS_PROFILE", "").lower())
+
+
 def apply_patch_if_needed(target_dir: Path, patch_file: Path) -> None:
+    if is_macos_line() and patch_file.name in IOS18_ONLY_PATCHES:
+        print(f"{patch_file.name}: iOS 18 line only, skipped on macOS", flush=True)
+        return
     rev = subprocess.run(
         ["patch", "-p1", "-R", "--dry-run", "--silent", "--force", "-d", str(target_dir), "-i", str(patch_file)],
         stdout=subprocess.DEVNULL,
@@ -25,10 +43,21 @@ def apply_patch_if_needed(target_dir: Path, patch_file: Path) -> None:
     if rev.returncode == 0:
         return
     print(f"Applying {patch_file.relative_to(DEVICE_ROOT)} -> {target_dir}", flush=True)
-    subprocess.run(
-        ["patch", "-p1", "--forward", "--quiet", "-d", str(target_dir), "-i", str(patch_file)],
-        check=True,
-    )
+    # 2027-01-01: `patch --forward` 对「已应用」返回 1（Ignoring previously applied），
+    # 旧实现把这种正常状态当成失败。这里接受该情形：只有当输出既不是已应用、
+    # 也不是成功时才算失败。
+    res = subprocess.run(
+        ["patch", "-p1", "--forward", "--d", "dry", "-d", str(target_dir)],
+        capture_output=True, text=True) if False else subprocess.run(
+        ["patch", "-p1", "--forward", "-d", str(target_dir), "-i", str(patch_file)],
+        capture_output=True, text=True)
+    if res.returncode == 0:
+        return
+    text = (res.stdout + res.stderr).lower()
+    if "previously applied" in text or "reversed" in text or "ignoring" in text:
+        print(f"{patch_file.name}: already applied, skipping", flush=True)
+        return
+    raise SystemExit(f"patch failed for {patch_file}: {res.stdout}{res.stderr}")
 
 
 def main() -> None:

@@ -20,14 +20,19 @@ CONFIG_XNU_OWNER_CACHE_STARTUP=y
 CONFIG_XNU_OWNER_BOOT_MANIFEST=y
 CONFIG_XNU_OWNER_DATA_MOUNT=y
 CONFIG_XNU_OWNER_UNION_SYSTEMOS=y
-# [TODO] 卷 UUID 待 macOS 27.3 seed 生成时确定；以下为 houji iOS 18 值，仅作参考：
-# CONFIG_XNU_OWNER_ROOT_VOLUME_UUID="310CE5D1-07CB-493B-9872-12749DCF1069"
-# CONFIG_XNU_OWNER_CACHE_VOLUME_UUID="BDC4F014-F4BA-4C71-A162-A287DA994C2A"
-# CONFIG_XNU_OWNER_DATA_VOLUME_UUID="E80F01DE-FB27-4FBF-B5BB-BD86AFB4E0CB"
-CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y
+# 卷 UUID 取自目标 OS profile（profiles/os/macos-27.3-26C5035r/profile.toml [root]），
+# 与将要用 IPSW 生成的 seed 一致；DATA 为我们自己的 scratch 卷，固定值由
+# scripts/make-macos-data-seed.py 按此 UUID 建卷（sheng 同样做法）。
+CONFIG_XNU_OWNER_ROOT_VOLUME_UUID="84581E99-85BE-4957-AC53-2947E887B3E4"
+CONFIG_XNU_OWNER_CACHE_VOLUME_UUID="6678E466-2F88-4C56-9408-DC7361BAA0BA"
+CONFIG_XNU_OWNER_APP_VOLUME_UUID="F2AEA010-C8EB-4AF8-92A9-4B90781CD668"
+CONFIG_XNU_OWNER_DATA_VOLUME_UUID="5A17C0DE-4C7A-4B3E-9D21-2E8F6A0B7C55"
+# 本轮只做 xnu 板级 + GPU：legacy display 归档（libNativeLegacyDisplay.late.a，DPU 10.0 待适配）
+# 尚未构建，先关闭；打开前须先生成该归档，否则 link 前 test -f 直接失败。
+CONFIG_XNU_NATIVE_LEGACY_DISPLAY=n
 # 对齐 sheng_macos_defconfig：EXTRA_LD_ARCHIVES 只 force_load 源存储归档。
 # （sheng: -force_load {tree}/build/sheng-source-storage/libShengSourceStorage.a）
-CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/houji-source-storage/libHoujiSourceStorage.a"
+CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/houji-source-storage/libHoujiSourceStorage.a -Wl,-force_load,{tree}/build/houji-stubs/libHoujiDeviceStubs.a"
 # [待启用] SM8650/Adreno 750 的 macOS 27.3 native GPU 后端。
 #         sheng 的 CONFIG_XNU_NATIVE_ADRENO=y 是 Adreno 740；本线 GPU 内核侧需先补齐
 #         Adreno740 组件 + A750 板级上电（build-houji-gpu.py 依赖 stock vendor 固件），再打开此开关。

@@ -83,3 +83,10 @@
 - 解决什么问题：此前交接信息散落在 AGENTS.md、README、docs/porting-plan.md、porting.toml 四处，接手者要交叉拼凑才能知道"做到哪、卡在哪、怎么续跑"；且文档容易与代码漂移。现在单一入口 + 机器强制同步
 - 文件：HANDOFF.md / scripts/check-handoff.py / .github/workflows/handoff-sync.yml / README.md / AGENTS.md / porting.toml
 - 结果：`python3 scripts/check-handoff.py` 自检通过（marker 2027-01-01T07:38:00+0800，指令块 609/1500 字符）；负例 df6e2d8..f1fb2dc 正确报出「guarded paths changed without a HANDOFF.md update」并退出 1
+
+## 2027-01-01T10:45:09+0800
+- 改了什么：把整条链在本机 Mac mini arm64 上打通到 boot.img——kernel 预链接通过、UEFI FD、payload、macOS Data 种子、userdata、boot.img 全部产出；新增两个生成器（import-houji-uefi.py、make-gpu-zap-assets.py），重写 board.toml 的 houji-wifi-pcie 缓冲区，extract-houji-firmware.py 增加 --dtb-only，修补 devicetree.py 的报错信息
+- 对照什么：uefi-houji README 明写的「Binaries/houji 由本机从官方 HyperOS 包生成」「GpuZapAssets.h 由 gen70900_zap.mbn 生成」；GpuZapLoad.h 的 HZL_METADATA_BYTES=4044 / HZL_SEGMENT_BYTES=1072 断言；houji 包内 bin/firmware/uefi.img（2 949 120 B）的实际 FV/FFS 结构；上游 lonzzi/UniXNU-houji archive/scripts/make-gpu-zap-assets.py 的解析口径（不抄其写死的旧 sha）
+- 解决什么问题：(1) Binaries/houji 与 RawFiles 从未存在→固件必挂；改为从本机 uefi.img 解 FV→gzip GUID 段→嵌套 FV→按 UI 段命名导出 29 个 DXE + 45 个 RawFiles；(2) GpuZapAssets.h 缺失→HoujiGpuPowerDxe 编译失败；按 ELF32 三段布局绑定 metadata(148+3896)/segment(1072)；(3) houji-wifi-pcie 写错长度（339 个十六进制字符，奇数）→ devicetree.py 抛 ValueError；改成 168 字节（HWF1+164）对齐内核 getLength()==168；(4) BaseTools/edk2 的 make 被带空格的 PYTHONPATH/PIP_CACHE_DIR 打崩→改用 /usr/local/bin/python3.13 + 清洗环境 + SSL_CERT_FILE；(5) base edk2 不是 mu_basecore 固定版→改用 uefi-houji 的 Mu_Basecore 子模块 cfb9372（补丁才干净）；(6) houji.dtb 缺失→--dtb-only 从 vendor_boot.img+dtbo.img 重建
+- 文件：scripts/import-houji-uefi.py / scripts/make-gpu-zap-assets.py / scripts/extract-houji-firmware.py / board.toml / scripts/unixnu/devicetree.py(fork 侧，仅报错信息) / native/gpu/zap-assets-source.json
+- 结果：kernel.macho 143 065 088 B；SILICIUM_UEFI.fd 3 145 728 B sha256 fcb115fdba3d6fc3…；payload.img 184 549 376 B sha256 078986078556a4e5…；data.dbr 20 951 184 B；boot.img 186 738 688 B sha256 eb03bbff4f389101…；独立复解 boot.img：gzip 解出 3 146 080 B（BootShim 352 B + FD，_FVH@0x188），尾部追加 dtb 1 000 144 B（sha256 de390458061540e5…）
