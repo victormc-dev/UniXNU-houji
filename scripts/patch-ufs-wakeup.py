@@ -1,40 +1,31 @@
 #!/usr/bin/env python3
-"""补丁：在 stock UFSDxe 的 w20==0xD0 路径上，先发 START STOP UNIT(ACTIVE) 唤醒休眠 UFS。
+"""补丁：stock UFSDxe 三处共 16 字节（上游 Kizashi3 评论 8283734425 / 8284453960 逐比特复算）。
 
-背景（2027-01-01，fw22 上机 + 上游 Kizashi3 评论 8283734425 逐比特复算）
-  * fw22 链路走到 UFSDxe 后断言 `UFS.c +2544`：Sense `70 00 02 00 … 04 02`
-    = LOGICAL UNIT NOT READY, INITIALIZING COMMAND REQUIRED。器件能回 0x70
-    响应，链路/UIC/DME/PHY 正常，失败在协议层。
-  * 机理：fastboot boot 经 ABL `ExitBootServices`/`UFSSuspend` 后 UFS 留在
-    Sleep/PowerDown 低功耗态；stock UFSDxe 假设器件刚上电，在 w20==0xD0
-    （W-LUN）路径上先发 TEST UNIT READY（函数 0xca4c，CDB opcode 0x00，
-    CDB 全零），对未唤醒的器件必触发 04/02。
-  * 上游补丁：同一路径改为先 `mov w1,#1`（ACTIVE）再 `bl 0xcb78`（START STOP
-    UNIT，opcode 0x1B，返回值忽略），唤醒器件后再走 Device Descriptor /
-    REQUEST SENSE / 带检查的 START STOP。Sense 解析器未改，仍只对 key=6
-    (UNIT ATTENTION) 放行重试。
-
-定位（RVA/文件偏移一致，.text raw=VA=0x1000）
-  0x0b000: cmp w20, #0xd0          （stock / 补丁相同）
-  0x0b004: b.ne 0xb078            （stock / 补丁相同）
+站点 1（唤醒，命令顺序修正，根因方向）—— `ufs_open()` 0x0af80，w20==0xD0 W-LUN 路径
+  fastboot boot 经 ABL ExitBootServices/UFSSuspend 后 UFS 留在 Sleep/PowerDown；stock 先发
+  TEST UNIT READY（函数 0xca4c，opcode 0x00）必触发 Sense 04/02 NOT READY。
   0x0b008: stock `bl 0xca4c`(0x94000691)  -> 补丁 `mov w1,#1`(0x52800021)
   0x0b00c: stock `cbnz w0, …`(0x35fffd80) -> 补丁 `bl 0xcb78`(0x940006db)
-  0x0b010: mov x0, x19            （汇合）
+  先发 START STOP UNIT(ACTIVE=1, opcode 0x1B) 唤醒，返回值忽略。
 
-这是命令顺序修正（根因方向），不是删/注释/禁用驱动；Sense 解析路径保持原样。
+站点 2/3（孪生 4 字节，临时规避，非根因）—— ShmBridge 未就绪时跳过 TZ Listener
+  LocateProtocol(ShmBridge, GUID 9C1EB71F-DD6C-4ED5-9F6A-5CC0CA789F16) 失败后，stock
+  走断言 + 用陈旧接口指针调 TZ 监听分配回调；补丁无条件跳到 `mov x0,xzr; ret`，跳过断言与
+  回调，直接返回 EFI_SUCCESS（不分配 TZ 监听缓冲）。
+  0x13670: GPTListenerAllocMem()  GPTListener.c+163  stock `tbz x0,#0x3f,0x136a0`(0xB6F80180) -> `b 0x136c0`(0x14000014)
+  0x141b0: RPMBListenerAllocMem() RpmbListener.c+160 stock `tbz x0,#0x3f,0x141e0`(0xB6F80180) -> `b 0x14200`(0x14000014)
 
-哈希（本机复算）
-  stock PE         80a0b88654b2c962c95031723d08c9e2c2d90b86807636e3e0118f43ed2fc4a1
-  我方补丁 PE     312bd11301d96cef508ebce2974dd2349b8b020c5b184b2d09ad11f65de330a4
-  上游 patched PE  da42c0f63f32828d8f45c2aa2efec1d6856ad67646875e98438f26ba4d86ebe1
-  注意：上游整 PE 与我方补丁 PE 对不上——stock 基线里 0x13000/0x14000 两个
-  4KiB 块另有差异（OS3/OS4 官方解包均为 80a0b886，待上游确认是否另有第二处
-  改动）；补丁块 0x0b000 的 1KiB 哈希与上游 patched 完全一致。
+  根治路线：让 ShmBridgeDxeLA 成功安装 9C1EB71F-… 协议；就绪后站点 2/3 不需要。
+
+哈希（本机复算，PE 151,552 B）
+  stock PE          80a0b88654b2c962c95031723d08c9e2c2d90b86807636e3e0118f43ed2fc4a1
+  三处全补丁 PE     da42c0f63f32828d8f45c2aa2efec1d6856ad67646875e98438f26ba4d86ebe1（= 上游 b0b17257…）
+  （仅站点 1 的中间态 312bd11301d96cef508ebce2974dd2349b8b020c5b184b2d09ad11f65de330a4，已废弃）
 
 用法
-  python3 patch-ufs-wakeup.py --apply     # 打补丁（幂等，写 .stock 备份）
+  python3 patch-ufs-wakeup.py --apply     # 打三处补丁（幂等，写 .stock 备份）
   python3 patch-ufs-wakeup.py --revert    # 还原为原厂字节
-  python3 patch-ufs-wakeup.py --status     # 只看状态
+  python3 patch-ufs-wakeup.py --status    # 只看状态
 """
 import argparse
 import hashlib
@@ -42,13 +33,16 @@ import pathlib
 import struct
 import sys
 
-RVA_0 = 0x0B008
-RVA_1 = 0x0B00C
 STOCK_SHA = '80a0b88654b2c962c95031723d08c9e2c2d90b86807636e3e0118f43ed2fc4a1'
-OUR_PATCH_SHA = '312bd11301d96cef508ebce2974dd2349b8b020c5b184b2d09ad11f65de330a4'
-UPSTREAM_PATCH_SHA = 'da42c0f63f32828d8f45c2aa2efec1d6856ad67646875e98438f26ba4d86ebe1'
-STOCK_WORDS = (0x94000691, 0x35FFFD80)   # bl 0xca4c ; cbnz w0, …
-PATCH_WORDS = (0x52800021, 0x940006DB)   # mov w1,#1 ; bl 0xcb78
+PATCH_SHA = 'da42c0f63f32828d8f45c2aa2efec1d6856ad67646875e98438f26ba4d86ebe1'
+
+# (RVA, 说明, stock 字, 补丁字)
+SITES = [
+    (0x0B008, 'wakeup: mov w1,#1',        0x94000691, 0x52800021),
+    (0x0B00C, 'wakeup: bl START STOP',    0x35FFFD80, 0x940006DB),
+    (0x13670, 'GPTListener: b success',   0xB6F80180, 0x14000014),
+    (0x141B0, 'RpmbListener: b success', 0xB6F80180, 0x14000014),
+]
 
 
 def pe_text_offset(data: bytes, rva: int) -> int:
@@ -79,21 +73,25 @@ def main() -> int:
     data = bytearray(pe.read_bytes())
     stock = pe.with_suffix('.efi.stock')
 
-    off0 = pe_text_offset(data, RVA_0)
-    off1 = pe_text_offset(data, RVA_1)
-    w0 = struct.unpack_from('<I', data, off0)[0]
-    w1 = struct.unpack_from('<I', data, off1)[0]
+    offs = [(rva, pe_text_offset(data, rva), desc, sw, pw) for rva, desc, sw, pw in SITES]
+    words = []
+    for rva, o, desc, sw, pw in offs:
+        words.append(struct.unpack_from('<I', data, o)[0])
     sha = hashlib.sha256(data).hexdigest()
-    pair = (w0, w1)
-    state = {STOCK_WORDS: 'stock', PATCH_WORDS: 'patched'}.get(
-        pair, f'unknown(0x{w0:08x},0x{w1:08x})')
+
+    all_stock = all(w == sw for w, (_, _, _, sw, _) in zip(words, offs))
+    all_patch = all(w == pw for w, (_, _, _, _, pw) in zip(words, offs))
+    state = 'stock' if all_stock else 'patched' if all_patch else 'unknown'
     print(f'file   {pe}')
     print(f'sha256 {sha}')
-    print(f'0x{RVA_0:x}/0x{RVA_1:x}: 0x{w0:08x} 0x{w1:08x} -> {state}')
+    for (rva, o, desc, sw, pw), w in zip(offs, words):
+        tag = 'stock' if w == sw else 'patched' if w == pw else 'unknown'
+        print(f'0x{rva:x} ({desc}): 0x{w:08x} -> {tag}')
+    print(f'state: {state}')
 
     if state == 'stock' and sha != STOCK_SHA:
         print('警告：指令对得上但整文件 SHA-256 与已知原厂值不同（可能已被其它脚本改过）')
-    if state == 'patched' and sha not in (OUR_PATCH_SHA, UPSTREAM_PATCH_SHA):
+    if state == 'patched' and sha != PATCH_SHA:
         print('警告：指令对得上但整文件 SHA-256 与已知补丁值不同（可能叠加了别的改动）')
 
     if args.status or not (args.apply or args.revert):
@@ -104,21 +102,16 @@ def main() -> int:
             print('已经是打过补丁的状态，无需重复')
             return 0
         if state != 'stock':
-            raise SystemExit('0x0b008/0x0b00c 既不是预期 BL/cbnz 也不是补丁值，拒绝改写')
+            raise SystemExit('站点既不是预期原厂值也不是补丁值，拒绝改写')
         if not stock.exists():
             stock.write_bytes(bytes(data))
             print(f'已写原厂备份 {stock.name}')
-        struct.pack_into('<I', data, off0, PATCH_WORDS[0])
-        struct.pack_into('<I', data, off1, PATCH_WORDS[1])
+        for (rva, o, desc, sw, pw), _ in zip(offs, words):
+            struct.pack_into('<I', data, o, pw)
         pe.write_bytes(bytes(data))
         new = hashlib.sha256(data).hexdigest()
-        print(f'已打补丁：START STOP UNIT(ACTIVE) 唤醒；新 SHA-256 {new}')
-        if new == OUR_PATCH_SHA:
-            print('与本机复算的我方补丁 PE 一致')
-        elif new == UPSTREAM_PATCH_SHA:
-            print('与上游 patched PE 一致')
-        else:
-            print('注意：新 SHA-256 与已知补丁值不同，说明本文件还叠加了其它改动')
+        print(f'已打三处补丁；新 SHA-256 {new}')
+        print('与上游 patched PE 一致' if new == PATCH_SHA else '注意：新 SHA-256 与已知补丁值不同')
         return 0
 
     # --revert

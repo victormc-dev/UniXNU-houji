@@ -154,10 +154,10 @@
 - 排除：RscDxe/RscRtDxe 在 DXE.inc 中为注释隔离，未进 FD。
 
 **假设与待办**
-- 假设 A：生产者 ShmBridgeDxeLA 在本板 Start 阶段未能安装 ShmBridgeProtocol（SHM/Smem/Smp2p 未就绪），Scm/Tz 连带失败，UFSDxe RPMB listener Locate 不到 → Not Found。需早段控制台日志核实。
-- 假设 B：上游 patched UFSDxe 未解释块 `0x13000`/`0x14000` 正包含 RPMB/GPT listener 路径的容错或跳过改动；我方 stock 缺这两块才走到 listener 断言。已在 Issue #2 回帖请上游贴这两段反汇编。
+- 假设 A（根因方向，未排除）：生产者 ShmBridgeDxeLA 在本板 Start 阶段未能安装 ShmBridgeProtocol（SHM/Smem/Smp2p/IPCC 未就绪），Scm/Tz 连带失败，UFSDxe RPMB listener Locate 不到 → Not Found。需早段控制台日志核实。
+- 假设 B（**已被上游 8284453960 证实**）：上游 patched UFSDxe 的 `0x13000`/`0x14000` 两块各含 1 处 4 字节孪生跳过补丁（GPTListener.c+163 / RpmbListener.c+160），stock 缺这两处才走到 listener 断言。本机已逐比特复算对齐（见 §I）。
 - 取证缺口：屏照上沿被裁，缺 ShmBridge/Scm/Tz 的 `Loading driver` 行与任何 `Failed to install ShmBridgeProtocol` 早段打印；下一轮需从上电起全程录像，保留 DXE 前半段日志。
-- 纪律：不得注释/禁用 UFSDxe 或 listener 绕断言；只修根因。
+- 纪律：不得注释/禁用 UFSDxe 或 listener 绕断言；孪生 4 字节与 Clock CESTA 同属临时规避，根因仍要查清 ShmBridge 为何未就绪。
 
 ### H 补遗（2027-01-02，fw23 全程录像帧，按用户给定顺序拼接）
 
@@ -169,8 +169,26 @@
 
 **两个 SCM/TZ 相关协议 GUID 区分（本地 dec 核对）**
 - `QcomScmProtocol` = `77ED108D-8524-4B8B-9D2E-34987AECB9C1`（QcomPkg.dec:66）；生产者 `ScmDxeCompat`；消费者含 TzDxeLA / UFSDxe / RfsProtectionLib。
-- `9c1eb71f-dd6c-4ed5-9f6a-5cc0ca789f16`：本地 dec 无定义，出现在 ShmBridge/Scm/Tz/UFS 四处；按 Shm 串 `"Failed to install ShmBridgeProtocol"` 疑似 **ShmBridgeProtocol**，生产者 `ShmBridgeDxeLA`（InstallProtocolInterface 调用尚未逐字节坐实，待补）。
+- `9c1eb71f-dd6c-4ed5-9f6a-5cc0ca789f16` = **gEfiShmBridgeProtocolGuid**（上游 8284453960 命名）；本地反汇编坐实生产者 `ShmBridgeDxeLA`：`0x2760` 经 `gBS+0x28`（InstallProtocolInterface）安装，失败串 `"Failed to install ShmBridgeProtocol, Status = (0x%p)"`；同 PE 内另有一份 GUID 副本用于引用。
 - `RfsProtection.c:118` Locate 的是 `QcomScmProtocol`；`EFI_ERROR` 后 L121 **直接 `return EFI_SUCCESS`**，属非致命告警，不 halt。
 - 依赖链推断：ShmBridge 产 ShmBridgeProtocol → ScmDxeCompat 依赖它构建 QcomScmProtocol → Tz/UFS/Rfs 消费；若 ShmBridge Start 失败，下游 SCM 协议整体缺失。仍需中段日志确认是哪一环 Start 失败。
 
 **取证缺口**：在已给的帧内，仍未见 ShmBridge/ScmDxeCompat/TzDxeLA 三者各自的 `Loading driver`/Start 打印，以及任何 `Failed to install ShmBridgeProtocol` 早段报错；仅凭现有帧无法判定是哪一环 Start 失败、协议未装上。
+
+### I 补遗（2027-01-02，孪生补丁复算对齐，fw24 待构建）
+
+**上游评论 8284453960**：除已复算的唤醒补丁外，UFSDxe 另含两处对称 4 字节；三处共 16 字节还原后整文件反向 SHA-256 与原厂 `80a0b886…` 100% 一致，29 个 vendor 驱动再无隐藏改动。
+
+**本机逐比特复算（脚本 `scripts/patch-ufs-wakeup.py`，4 个站点）**
+
+| RVA | 函数/源文件 | stock word | patch word |
+|---|---|---|---|
+| `0x0b008` | `ufs_open()` 唤醒 | `0x94000691` `bl 0xca4c` | `0x52800021` `mov w1,#1` |
+| `0x0b00c` | `ufs_open()` 唤醒 | `0x35fffd80` `cbnz w0,…` | `0x940006db` `bl 0xcb78` |
+| `0x13670` | `GPTListenerAllocMem()` GPTListener.c+163 | `0xB6F80180` `tbz x0,#0x3f,0x136a0` | `0x14000014` `b 0x136c0` |
+| `0x141b0` | `RPMBListenerAllocMem()` RpmbListener.c+160 | `0xB6F80180` `tbz x0,#0x3f,0x141e0` | `0x14000014` `b 0x14200` |
+
+- 站点 3/4 语义：LocateProtocol(ShmBridge) 失败后，stock 先断言再用陈旧接口指针调 `[x0,#0x8]` 监听分配回调；补丁无条件跳到 `mov x0,xzr; ret`，跳过断言与回调，返回 `EFI_SUCCESS`，不分配 TZ 监听缓冲。
+- 复算结果：打三处补丁后 PE SHA-256 = `da42c0f63f32828d8f45c2aa2efec1d6856ad67646875e98438f26ba4d86ebe1`，与上游 `b0b17257…` 内 UFSDxe 逐字节一致；当前工作树 `Binaries/.../UFSDxe/UFSDxe.efi` 已是该态，`.stock` 为原厂。
+- 已发 Issue #2 评论 `8294138510`（双语：复算表 + fw23 断言原文 + 向 ShmBridge 安装失败的前置依赖提问）。
+- 下一步：重建 fw24 FD/boot.img 上机；发车前按规矩弹窗确认相机就位。
