@@ -134,3 +134,27 @@
 - 基线：uefi-houji@2f660c5 + Mu_Basecore cfb93724；重编前已 `git checkout -- .` 复位 MuPatch，清洗环境（去 PYTHONPATH/PYTHONPYCACHEPREFIX/PIP_CACHE_DIR/PYTHONUSERBASE），SSL_CERT_FILE 指向 brew ca-certificates。
 - 上游板级核对结论（供后续）：APRIORI 9 条/144 B 与公开 2f660c5 一致；70 条 gMemoryDescriptor + 42 条 gConfigurationDescriptor 与 MemoryMap/ConfigurationMap 一致；BootShim `ad33596a…` 相对原编 `140fdb81…` 仅 `_FillFrame`(0x124)/`_Delay`(0x148) 改 `ret`（去红屏闪烁）；`houji-bcb=recovery`、`houji-autoreboot=0`、`houji-cam=5` 为其本机调试开关；DTB 取自安卓运行期 `/sys/firmware/fdt`（961,025 B，含屏幕参数不入库）。
 - 预期：越过 UFSDxe 断言；若 `0x13000`/`0x14000` 两块差异引入新问题，再回查该两段反汇编。
+
+## H. fw23 上机：越过 UFS.c:2544，新断言 RpmbListener.c:160（2027-01-02，屏照 IMG_0838）
+
+**现象（fw23 菜单版 `854d792c…da14c1`，fastboot boot 内存引导）**
+- 链路：`PurUtilsDxe → RpmhDxe → NpaDxe → VcsDxe → ClockDxe → ICBDxe → DALTLMM → I2C → [STORAGE] LOAD/START UFSDxe`。
+- **原 `ASSERT UFS.c +2544`（Device Error / sense 04/02）已消失**：唤醒补丁使器件协议层不再回 NOT READY。
+- 新断言：`ASSERT_EFI_ERROR (Status = Not Found)`，`ERROR: C90000002:V03000007 IO 0135C18E-…-0F0189F76567`，`ASSERT RpmbListener.c +160: !EFI_ERROR(Status)`（OCR 写作 RpmListener.c，UFSDxe 内源文件名为 `RpmbListener.c`）。
+
+**二进制定位（当前工作 UFSDxe = 补丁态 `312bd113…`，151,552 B；反汇编 `work/ufsdxe-rpmb-probe/ufsdxe.asm`）**
+- 断言点 `0x141d4`：`mov w1,#0xa0`（行号 160），`x0` 指向串 `0x1d9a4 "RpmbListener.c"`，`bl 0x7b10` = DebugAssert。
+- 失败调用：函数 `0x14178` 内 `gBS->LocateProtocol(&GUID@0x20358, NULL, &iface@sp+8)`（`gBS+0x140`）；`tbz x0,#0x3f` 判定错误后落断言。Locate 失败后 `0x14208` 打印 `"RPMBInitProtocols: %r!"`，返回 `EFI_NOT_FOUND` = `0x8000000000000009`。
+- 待定位协议 GUID：`9c1eb71f-dd6c-4ed5-9f6a-5cc0ca789f16`（`.data` `0x20358`）。UFSDxe 内三处引用（`0x13654`/`0x14194`/`0x14c00`）均为 LocateProtocol，**无 Install**（纯消费者）。
+- 该 GUID 同时出现在 `ShmBridgeDxeLA`(`0x7018`)、`ScmDxeCompat`(`0xb0a8`)、`TzDxeLA`(`0xe158`)；Shm 串 `"Failed to install ShmBridgeProtocol, Status"` → 疑似即 **ShmBridgeProtocol**（Install 调用尚未逐字节确认，待补）。
+
+**基线复核（先对基线再实验）**
+- `Platforms/Xiaomi/houjiPkg/Include/DXE.inc` 与上游 `2f660c5` `diff` 为空（清单/顺序一致）。
+- Shm/Scm/Tz PE 哈希与上游 29 驱动表一致：Shm `c707335b…`、Scm `10015c43…`、Tz `ab60cb59…`；三者均打包进 FV（`FVMAIN.inf` + `Ffs/` 目录在）。
+- 排除：RscDxe/RscRtDxe 在 DXE.inc 中为注释隔离，未进 FD。
+
+**假设与待办**
+- 假设 A：生产者 ShmBridgeDxeLA 在本板 Start 阶段未能安装 ShmBridgeProtocol（SHM/Smem/Smp2p 未就绪），Scm/Tz 连带失败，UFSDxe RPMB listener Locate 不到 → Not Found。需早段控制台日志核实。
+- 假设 B：上游 patched UFSDxe 未解释块 `0x13000`/`0x14000` 正包含 RPMB/GPT listener 路径的容错或跳过改动；我方 stock 缺这两块才走到 listener 断言。已在 Issue #2 回帖请上游贴这两段反汇编。
+- 取证缺口：屏照上沿被裁，缺 ShmBridge/Scm/Tz 的 `Loading driver` 行与任何 `Failed to install ShmBridgeProtocol` 早段打印；下一轮需从上电起全程录像，保留 DXE 前半段日志。
+- 纪律：不得注释/禁用 UFSDxe 或 listener 绕断言；只修根因。
