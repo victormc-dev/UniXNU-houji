@@ -159,11 +159,12 @@
 - 取证缺口：屏照上沿被裁，缺 ShmBridge/Scm/Tz 的 `Loading driver` 行与任何 `Failed to install ShmBridgeProtocol` 早段打印；下一轮需从上电起全程录像，保留 DXE 前半段日志。
 - 纪律：不得注释/禁用 UFSDxe 或 listener 绕断言；只修根因。
 
-### H 补遗（2027-01-02，两轮屏照：早段 DxeCore + 晚段 BDS/initrd）
+### H 补遗（2027-01-02，fw23 全程录像帧，按用户给定顺序拼接）
 
-**片段归属更正（用户 2027-01-02 明确）**
-- 这两张屏照是同一引导链的前/后片段；**`RpmbListener.c:160` 断言就紧跟在这段启动输出之后**，当前阻断点仍是该断言。
-- 晚段出现的 `PrepareRfsProtection: Failed to Locate SCM Protocol`、`UniXNUDxe`/`UniXNU`/`HoujiInitrdDxe`、`core63-screen-log1 … crc=0525501F`、`grow … Success`、`GIULIA WIFI: prepare protocol v3 installed` 等行，**不得当作"已越过 RpmbListener"的证据**：片段可能跨轮次或控制台回卷，单凭这些行不能判定 UFSDxe 本轮已通过 listener。
+**帧归属与顺序（用户 2027-01-02 明确）**
+- 给定的三张屏照按以下顺序拼接即为**同一轮启动的全程录像输出**：① `233dec…heic`（DXE 早段：Project Silicium / DxeCore / HOB / 核心驱动到 HiiDatabaseDxe）→ ② `c106d8b7….heic`（BDS/initrd 段：Serial…BasDxe → RfsProtection → UniXNUDxe/UniXNU/HoujiInitrd → initrd scan crc=0525501F、grow Success、GIULIA WIFI）→ ③ 上轮断言帧 `IMG_0838.HEIC`（UFSDxe LOAD+START → `RpmbListener.c:160` Not Found 断言）。
+- 当前阻断点仍以 ③ 断言帧为准：`ASSERT_EFI_ERROR (Status = Not Found)`，`ERROR: C90000002:V03000007 IO 0135C18E-97EA-4F9A-96AF-0F0189F76567`，`ASSERT RpmbListener.c +160: !EFI_ERROR(Status)`。
+- ② 中出现的 BDS/initrd 行只作为该轮控制台输出的记录，**不作为"已越过 RpmbListener"的推断依据**；是否越过 listener 以 ③ 断言帧为准。
 - 保留的源码事实：`RfsProtection.c:118` Locate 的是 `QcomScmProtocol`，`EFI_ERROR` 后 L121 直接 `return EFI_SUCCESS`，属非致命告警，不 halt。
 
 **两个 SCM/TZ 相关协议 GUID 区分（本地 dec 核对）**
@@ -172,4 +173,4 @@
 - `RfsProtection.c:118` Locate 的是 `QcomScmProtocol`；`EFI_ERROR` 后 L121 **直接 `return EFI_SUCCESS`**，属非致命告警，不 halt。
 - 依赖链推断：ShmBridge 产 ShmBridgeProtocol → ScmDxeCompat 依赖它构建 QcomScmProtocol → Tz/UFS/Rfs 消费；若 ShmBridge Start 失败，下游 SCM 协议整体缺失。仍需中段日志确认是哪一环 Start 失败。
 
-**取证缺口**：缺 Smem/Smp2p/CmdDb/Rpmh/Npa/Vcs/Clock/ICB/Shm/Scm/Tz/UFS 这一段 DXE 调度日志；下一轮须从上电起全程录像，保留中段帧。
+**取证缺口**：在已给的帧内，仍未见 ShmBridge/ScmDxeCompat/TzDxeLA 三者各自的 `Loading driver`/Start 打印，以及任何 `Failed to install ShmBridgeProtocol` 早段报错；仅凭现有帧无法判定是哪一环 Start 失败、协议未装上。
