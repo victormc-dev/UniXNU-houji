@@ -161,9 +161,10 @@
 
 ### H 补遗（2027-01-02，两轮屏照：早段 DxeCore + 晚段 BDS/initrd）
 
-**晚段实测（本轮已走到 ramdisk 挂载）**
-- 晚段顺序：`SimpleTextInOutSerial → PrintDxe → ConPlatform → ConSplitter → GraphicsConsole → DiskIo → Partition → Fat → English → BasDxe` → `PrepareRfsProtection: Failed to Locate SCM Protocol, Status = Not Found` → `UniXNUDxe` → `UniXNU` → `HoujiInitrdDxe` → `[HOUJI INITRD] core63-screen-log1 scan 0x80000000-0xB0000000; bytes=0xB0000000 crc=0525501F`，多条 `grow … Success`；`GIULIA WIFI: prepare protocol v3 installed: Success`。
-- 该轮未在 RpmbListener 断言处 halt（已到 BDS/initrd），与 IMG_0838 那轮存在运行间差异；中段 vendor 驱动帧未拍到，无法判定 UFSDxe 本轮是否真的越过 listener。
+**片段归属更正（用户 2027-01-02 明确）**
+- 这两张屏照是同一引导链的前/后片段；**`RpmbListener.c:160` 断言就紧跟在这段启动输出之后**，当前阻断点仍是该断言。
+- 晚段出现的 `PrepareRfsProtection: Failed to Locate SCM Protocol`、`UniXNUDxe`/`UniXNU`/`HoujiInitrdDxe`、`core63-screen-log1 … crc=0525501F`、`grow … Success`、`GIULIA WIFI: prepare protocol v3 installed` 等行，**不得当作"已越过 RpmbListener"的证据**：片段可能跨轮次或控制台回卷，单凭这些行不能判定 UFSDxe 本轮已通过 listener。
+- 保留的源码事实：`RfsProtection.c:118` Locate 的是 `QcomScmProtocol`，`EFI_ERROR` 后 L121 直接 `return EFI_SUCCESS`，属非致命告警，不 halt。
 
 **两个 SCM/TZ 相关协议 GUID 区分（本地 dec 核对）**
 - `QcomScmProtocol` = `77ED108D-8524-4B8B-9D2E-34987AECB9C1`（QcomPkg.dec:66）；生产者 `ScmDxeCompat`；消费者含 TzDxeLA / UFSDxe / RfsProtectionLib。
