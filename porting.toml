@@ -118,3 +118,11 @@
 - 解决什么问题：v4 头没有 `kernel_addr/ramdisk_addr` 字段，ABL 不会把 ramdisk 放到 `0xa8000000`，固定窗口必然报 `payload not found`——这是上一轮把「官方 boot.img 头版本=4」误当基线导致的；同时补上两个可判读的观测点，把「ABL 没放」与「放到了但被拒」区分开，并消除「早于本驱动 dispatch 的驱动把窗口当可分配内存拿走」这一隐患
 - 文件：board.toml / HANDOFF.md（uefi-houji 仓：`Platforms/Xiaomi/houjiPkg/Drivers/HoujiInitrdDxe/HoujiInitrdDxe.c`）
 - 结果：board.toml sha256 `6e8816a4312c7c88a22b8277b709a6ae61cada2440b9324d09a784a183ad83f7`；驱动侧只加观测与顺序调整，判据常量（`HOUJI_PAYLOAD_BYTES 0xb000000`、`HOUJI_PAYLOAD_CRC32 0x0525501f`、扫描窗口）未动；**未重编、未上机**（Mac mini 离线），结论待 `fastboot boot` 后的诊断行判读
+
+## 2027-01-01T12:28:35+0800
+- 改了什么：把上机屏照的 19 行逐行转写并与源码格式串/常量逐字对照，结论落 `docs/boot-log-verify-2027-01-01.md`；HANDOFF §3#1 的证据栏改为指向该文件并注明 `bytes=/crc=` 是常量；同步本文件（另含一条自复核更正，见下）
+- 对照什么：`MdeModulePkg/Core/Dxe/Image/Image.c:869` 的 `"Loading driver at 0x%11p EntryPoint=0x%11p "` 与 `:1902` 的 `"Error: Image at %11p start failed: %r"`（前者带 0x、后者不带，位宽都是 11）；`HoujiInitrdDxe.c:337/451` 的 grow/scan 格式串；`mDdrRanges` 五段常量（`0x880000000-0x8AF900000` / `0x8B0000000-0x8B7F00000` / `0x8C0000000-0x980000000` / `0x980000000-0xB00000000` / `0xBE6A0000-0xD8000000`）；`WifiPcie.c:415` 的 `"GIULIA WIFI: prepare protocol v5 installed: %r"`；`PayloadIdentity.h` 的 `0xb000000` / `0x0525501f`
+- 解决什么问题：(1) 屏照转写现在可证伪——同一屏上三种十六进制风格（`0x%11p` / `%11p` / 本驱动 `%lx`）各自落在对应行，且 10 个 grow 数字全对；(2) 纠正旧读法：`crc=0525501F` 是 `HOUJI_PAYLOAD_CRC32` 常量，不是内存实测 CRC，不能作为「payload 已在内存」的依据；(3) 用行序（Wi-Fi 在 scan 之前、失败后无 `window …` 诊断行）定死这张屏照出自 Jan 1 10:26 那版 `SILICIUM_UEFI.fd`，不含本轮补丁；(4) 给出下一轮三种诊断行各自的含义与下一步。**本轮仅核对，未改代码、未重编、未上机**
+- 文件：docs/boot-log-verify-2027-01-01.md / HANDOFF.md / porting.toml
+- 结果：核对通过；仍待解的独立问题保留为「v0 那次上机零控制台输出」，不得用 UEFI 内部假设解释
+- 自复核更正（改上一轮 2027-01-01T11:20:00 条目的算术）：该条目写「base+ramdisk+176MiB=0xA3800000」有误。正确值：`0x10000000 + 0x98000000 = 0xA8000000`（ramdisk 落点），`+ 0xB000000(176MiB) = 0xB3000000`。因此「与 ADT `pram reg=0xa7000000+0x400000` 不重叠」这个说法不成立：`pram` 覆盖 `0xA7000000–0xAB000000`，ramdisk 落点 `0xA8000000` **落在其中**。Kizashi3 实机已验证同一落点，故此重叠属设计内（不得据此改写窗口常量），但原表述必须按此更正，不得再引用 0xA3800000

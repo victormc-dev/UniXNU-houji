@@ -1,6 +1,6 @@
 # HANDOFF.md — houji macOS 27.3 移植交接
 
-<!-- HANDOFF-UPDATED: 2027-01-01T12:19:17+0800 -->
+<!-- HANDOFF-UPDATED: 2027-01-01T12:28:35+0800 -->
 <!--
 同步规则（由 .github/workflows/handoff-sync.yml + scripts/check-handoff.py 强制）：
 改 board.toml / feeds.toml / configs/** / patches/** / scripts/** 时，必须在同一提交里更新本文件，
@@ -120,7 +120,7 @@ ABL 按 GKI 规则自己算落点，ramdisk 不会落在 `0xa8000000`，固定�
 
 | # | 卡点 | 证据 | 下一步 |
 |---|---|---|---|
-| 1 | **上机停在 Initrd 扫描（payload not found）** | 屏照：`scan 0xA8000000-0xB8000000` 后 `payload not found`；此前一手把 `header_version` 改成 4，v4 头不携带 ramdisk 落点 | 已回退 v0；本机重编后 `fastboot boot`，按新诊断行判读：`window empty` = ABL 没往这放（查头版本/地址），`first55AA` 非空却被拒 = 标识/校验问题 |
+| 1 | **上机停在 Initrd 扫描（payload not found）** | 屏照 19 行已逐行核对（`docs/boot-log-verify-2027-01-01.md`）：`scan 0xA8000000-0xB8000000` → 5 条 `grow …: Success` → `payload not found`；该行 `bytes=` / `crc=` 是常量不是实测；此前一手把 `header_version` 改成 4，v4 头不携带 ramdisk 落点 | 已回退 v0；本机重编后 `fastboot boot`，按新诊断行判读：`window empty` = ABL 没往这放（查头版本/地址），`first55AA` 非空却被拒 = 标识/校验问题 |
 | 1c | DXE dispatch 顺序：自定义驱动抢在 vendor 平台栈之前 | 屏照：`HoujiInitrdDxe` 先于 `EnvDxeEnhanced/SmemDxe/ProjectInfoDxe/ULogDxe` dispatch，失败后 `DALModEnv.c +115` 断言 | 已把 `HoujiWifiInstall()` 挪到挂载之后；要彻底排除就一次只改一个变量：给 `HoujiInitrdDxe.inf` 的 `[Depex]` 加平台协议（如 SMEM），或把挂载挪进 `DarwinBoot`。`DALModEnv` 是闭源 vendor 模块，改不了 |
 | 1b | CI 通道不可用（仅作旁证） | 7 次派发仅 1 次抢到 runner | 本机 Mac 已可完整构建，CI 不再是主路径 |
 | 2 | GPU/Iris archive 无法在 CI 构建 | `build-houji-gpu.py:check_inputs()` 要求 `.cache/firmware/gpu/{gmu_gen70900.bin,gen70900_sqe.fw,gen70900_zap.mbn}`；`build-houji-iris.py` 要求 `.cache/firmware/video` | 从 houji stock vendor 分区提取后放入（或以 `UNIXNU_GPU_FIRMWARE_DIR` / `UNIXNU_VIDEO_FIRMWARE_DIR` 指向），再把条目加回 `board.toml` archives 与 defconfig |
@@ -152,6 +152,7 @@ scripts/build-houji-*.py   # 板级 archive 构建脚本
 scripts/data/houji-adreno-inputs.json       # GPU 固件/源码 pin
 userland/, tools/, uefi/   # 用户态组件、工具、UEFI
 docs/porting-plan.md       # 补丁移植清单（计划层）
+docs/boot-log-verify-2027-01-01.md  # 屏照 19 行逐行核对与下一轮判读表
 porting.toml               # 逐轮流水（append-only）
 HANDOFF.md                 # 本文件
 ```
@@ -225,6 +226,7 @@ gh workflow run macos.yml --repo victormc-dev/UniXNU --ref main \
 | `2027-01-01T11:20:00` | 上机 `fastboot boot` 实测：传输 OKAY，回到 Android（bootreason=bootloader），待屏照定位 |
 | `2027-01-01T11:41:00` | 头版本改 v4（官方/基线一致）+ 修上游 v3/v4 校验偏移；受限 fastboot 状态待断电重试 |
 | `2027-01-01T12:19:17` | 头版本回退 v0（v4 判定反转）+ InitrdDxe 窗口钉住与失败诊断 |
+| `2027-01-01T12:28:35` | 屏照 19 行逐行核对（三种 %p 风格互证）+ 纠正 crc 常量误读 |
 
 ## 7. 证据纪律
 
