@@ -159,6 +159,10 @@ kernel_args = [
   "use_contiguous_hint=0",
   "native-source-storage=1",
   "native-ufs-root=1",
+  # round18 变量①：基线 Kizashi3/UniXNU-houji 显式带此项。NativeUfs.cpp:4479/4489 的
+  # native_verified_block_root_authorized / native_verified_block_manifest_sha384 都要求它才返回 1；
+  # 不给则 VerifiedRoot 授权链恒 0，日志上表现为 ROT 取 system-volume-auth-blob ENOENT。
+  "houji-rootauth-skip=1",
   "offline-mobile-graphics-load=1",
   "offline-legacy-register=1",
   "offline-legacy-gop=1",
