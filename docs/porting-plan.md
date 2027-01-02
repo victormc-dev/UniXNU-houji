@@ -315,3 +315,33 @@
 - 屏照读数订正（以代码反算为准）：Args=`0x8C8874000`（`ALIGN_VALUE(Address+Kernel.End-Kernel.Base,16KB)`；Address 0x8C0004000 + 0x08870000），Owned=`0x180000000`(6GiB，非 0x1800000000)，Height=2670；此前 0x8CCB74000/0x1800000000/2678 为点阵误读。
 - **处置（已落到本机树）**：退出循环还原为基线 2f660c5 语义——临界区零引导服务调用，移除 `memmap ok`/`memmap failed`/`ExitBootServices status` 三处诊断 Print、整段 runtime 遍历块；错误分支直接 `goto Fail`/`CpuDeadLoop`。DarwinBoot.c 剩余未提交 diff 仅业务改动：FILESET 两层解析、256MB 读限幅、LateBridge extent 校验上移。
 - 待上机区分：还原后若 EBS 通过 → DarwinEnter → 进 XNU，则本轮 EBS 报错确由诊断过程引入；若仍三拍码 2，再回 branch(b) 或排查 Key 失配的其他来源。**注意 fw27 的静默停顿可能是 EBS 成功之后的另一故障**（缓存/MMU/异常向量/XNU 入口），不要与本轮 EBS 报错混为一谈。
+
+## N. round17 挂根 ENOENT 的离线定因（2027-01-02，append-only）
+
+**症状**（round17 串口 647 行，无 panic）：`Got boot device = IOService:/NativeUfs/NativeUfsBlock/IOBlockStorageDriver/
+Native OS Media/AppleAPFSContainerScheme/AppleAPFSMedia` → `BSD root: disk7, major 1, minor 10` →
+`container_rootmount:2689: Can't find AppleAPFSMedia for devvp …(root_device)` →
+`apfs_vfsop_mount:2650 unable to root from devvp …: 2` → `cannot mount root, errno = 19`，9 次 mount 全失败。
+
+**取证手段**：`kernel.macho` 是 MH_FILESET，`llvm-objdump --start-address` 对 `__TEXT_EXEC` 无输出；改为按段表
+（`__TEXT_EXEC` va `0xfffffff008b40000` / fileoff `0x1b3c000`）算偏移、抠函数字节、拼单节 MH_OBJECT 后反汇编，可得真实地址。
+函数体 `_container_rootmount` `0xfffffff00b747a00..0xfffffff00b74aa24`（`0x3024` B）。
+
+**结论（三级）**：
+1. `2689` 这条日志的唯一出口 = `0xfffffff00b74808c` 汇合块，末尾 `0xfffffff00b7480d0: mov w19,#2` 直接返回 `ENOENT`。
+   汇合进该块的三条 `cbz` 在 `0xfffffff00b747ddc` / `0xfffffff00b747e14` / `0xfffffff00b747f64`。
+2. 这三个判空都发生在 `lookup_registry_devno()`（`0xfffffff00b7315a8`）之后：该函数按 `BSD Major`/`BSD Minor`
+   找 IOService，出参 bool = `IOObjectConformsTo(found,"AppleAPFSVolume")`；随后
+   `get_child_entry(service,"AppleAPFSContainerScheme")` → `get_child_entry(scheme,"AppleAPFSMedia")`，
+   `get_child_entry`（`0xfffffff00b748940`）是**遍历 IOService plane 子项、按类名 `IOObjectConformsTo` 匹配**。
+   round17 日志既无 `2626 boot from ramdisk` 也无 `2646 Can't find (IOMedia) object`，故失败严格在
+   「容器媒体 → scheme → media」的**向下子节点链**上。
+3. 与三条基线 + 8Gen3 参考的差集（详见 HANDOFF §9.3）里，唯一直指本症状的是 **VerifiedRoot 授权链**：基线②
+   显式传 `houji-rootauth-skip=1`，关掉 `NativeUfs.cpp:4479/4489` 的两个 `native_verified_block_*` 函数；我们没传，
+   于是 ROT/manifest 恒失败（日志中 `apfs_extract_rot_hash_arm … system-volume-auth-blob` 与
+   `import_ibot_forwarded_rothash … error 2`）。caihong 的 `root_match_volume_uuid` 同样是 OS 卷 UUID，说明
+   「根 = OS 窗口卷」这个选择本身没错，**不要**据此改窗口发布顺序。
+
+**下一轮变量顺序**（一次只改一个）：① 仅加 `houji-rootauth-skip=1` → `payload` → `bootimg` → 上机；
+② 仍 2689 则再加 `boot-uuid` / `apfs-preboot-uuid`（同 caihong，值取 OS 卷 UUID）；
+③ 仍 2689 才在 NativeUfs 加「devno 命中节点的类名 + 父链」只读打印（不用会 trap 的探针）。

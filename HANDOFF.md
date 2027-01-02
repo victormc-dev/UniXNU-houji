@@ -16,18 +16,19 @@
 UEFI 固件（`SILICIUM_UEFI.fd` 3 145 728 B）→ payload（184 549 376 B）→ macOS Data 种子（`data.dbr` 20 951 184 B）→
 userdata 三段 → `boot/boot.img` 186 738 688 B、sha256 `eb03bbff4f389101…`。独立复解通过：kernel 段 gzip 解出
 3 146 080 B（BootShim 352 B + FD，`_FVH`@0x188），尾部追加 `houji.dtb` 1 000 144 B。
-**上机仍停在 UEFI 的 Initrd 扫描**。屏照（只作画面状态，不作结论依据）显示：BootShim + FD 正常执行、驱动逐个加载，
-`HoujiInitrdDxe` 打印 `scan 0xA8000000-0xB8000000; bytes=0xB000000 crc=0525501F` → 5 条 `grow` 全 `Success` →
-`payload not found; no XNU handoff` → `Error: Image at … start failed: Not Found` → 之后 vendor 栈
-`EnvDxeEnhanced / SmemDxe / ProjectInfoDxe / ULogDxe` 才加载 → `ASSERT_EFI_ERROR (Status = Not Found)` →
-`ASSERT DALModEnv.c +115: !EFI_ERROR (status)`。
-**头版本已改回 v0（v4 是误判，见 §3 #1）**：v3/v4 头没有 `kernel_addr/ramdisk_addr` 字段，`bootimg.py` 对
-`header_version >= 3` 也只传 `header_version/os_version/os_patch_level/cmdline`，`base/ramdisk_offset` 被丢弃，
-ABL 按 GKI 规则自己算落点，ramdisk 不会落在 `0xa8000000`，固定窗口必然扫空；Kizashi3 实机到桌面的配置正是 v0
-（`base 0x10000000 / kernel_offset 0x8000 / ramdisk_offset 0x98000000 / tags 0x100 / pagesize 2048`）。
-同一轮给 `HoujiInitrdDxe` 加了「先钉窗口、再扫描」与扫描失败时的窗口诊断（非零块数 / 首个非零地址 / 首个 `55AA` /
-首扇区标识），并把 `HoujiWifiInstall()` 挪到挂载之后。GPU 仍走 CPU 软渲染路径（`CONFIG_XNU_NATIVE_ADRENO` 仍关），
-显示/传感器/用户态 Metal 未做。
+**内核已上车跑到挂根（round17，2027-01-02）**：`boot.img` 186 740 736 B、sha256 `a6da9a62f8f08084…`；内核
+`kernel.macho` sha256 `e8285e86dd41106b…`。串口 647 行解码日志**无 panic**：`sdt_init` 通过（`/chosen/kernel-ctrr-to-be-enabled=1`
+生效）、apfs 成功 `nx_mount` 四个容器（disk0/disk1/disk3/disk6）、XNU 按 OS 卷 UUID 选中根设备
+（`Got boot device = …/Native OS Media/AppleAPFSContainerScheme/AppleAPFSMedia`、`BSD root: disk7, major 1, minor 10`）。
+**唯一 blocker = apfs 挂根 ENOENT**：`container_rootmount:2689: Can't find AppleAPFSMedia for devvp …(root_device)` →
+`apfs_vfsop_mount:2650 unable to root from devvp …: 2` → `cannot mount root, errno = 19`，9 次 mount 全失败，
+随后 `rootvnode is not set` 循环。该 ENOENT 的代码判据已在 §9 离线定到具体指令（不是 PAC/ABI 问题）。
+
+**本段历史（已完成、不再回看）**：Initrd 扫描/头版本 v0-v4 误判（§3 #1）；`sdt_init` 的 DTrace 断言由 ADT
+`kernel-ctrr` 修掉；PAC/vtable 的 `IOStorageFamily` ABI 错位由 `build-houji-source-storage.py` 打开
+`TARGET_OS_OSX` 守卫修掉；错误探针（boot_guard 里的 PAC 探针、`offline-mobile-graphics-client=1` 的 externalMethod 探针）
+已全部摘除并在产物里核验为 0 处。GPU 仍走 CPU 软渲染路径（`CONFIG_XNU_NATIVE_ADRENO` 仍关），显示/传感器/用户态
+Metal 未做。
 
 ## 1. 基线与版本（只认这些）
 
@@ -297,6 +298,8 @@ gh workflow run macos.yml --repo victormc-dev/UniXNU --ref main \
 | `2027-01-01T12:28:35` | 屏照 19 行逐行核对（三种 %p 风格互证）+ 纠正 crc 常量误读 |
 | `2027-01-01T12:41:00` | 更正：v0 那次进过镜像、报错自动重启（「没输出」是没观测）+ §7 新增复位吞日志纪律 |
 | `2027-01-01T13:05:00` | 第二屏核对：DXE 初始化完好；`0xA8000000–0xB7FFFFFF` 实测为 256 MiB 保留区（=扫描窗口）；撤回上一轮 pram 重叠的错误更正 |
+| `2027-01-02T12:00:00` | round16/17 上机：`sdt_init` 通过、apfs 四个容器 `nx_mount` 成功、根设备按 OS 卷 UUID 命中；卡在 `container_rootmount:2689` ENOENT |
+| `2027-01-02T21:00:28` | 摘除 PAC 探针与 `offline-mobile-graphics-client` 探针（产物内核验 0 处）+ ADT `kernel-ctrr` + 根卷 UUID 定稿；`container_rootmount` 离线反汇编定因与三条基线/8Gen3 参考对照（§9） |
 
 ## 7. 证据纪律
 
@@ -322,3 +325,53 @@ gh workflow run macos.yml --repo victormc-dev/UniXNU --ref main \
 ```
 
 （本块字符数由 `scripts/check-handoff.py` 校验，超过 1500 会使 CI 失败。）
+
+## 9. round17 挂根 ENOENT 的离线定因 + 基线对照（2027-01-02，未上机、未改码）
+
+### 9.1 反汇编取证方法（可复跑）
+
+`kernel.macho` 是 MH_FILESET（83 个子镜像），`llvm-objdump --start-address` 对 `__TEXT_EXEC` 无输出。
+改用「按段表算文件偏移 → 抠函数字节 → 拼单节 MH_OBJECT（`addr` 写成函数真实 VA）→ `llvm-objdump -d`」：
+
+- `__TEXT_EXEC`：va `0xfffffff008b40000`，fileoff `0x1b3c000`（本 build）
+- `_container_rootmount`：`0xfffffff00b747a00` … `0xfffffff00b74aa24`（`0x3024` B）
+- 产物：`work/round18-offline/container_rootmount.{o,dis}`（另有 `lookup_registry_devno.{o,dis}`、`get_child_entry.o`）
+- 字符串表在 `__PRELINK_TEXT`（va `0xfffffff00700c000`，fileoff `0x8000`），`"%s:%d: Can't find AppleAPFSMedia for devvp %p (%s)\n"` 在 `0xfffffff007d27558`
+
+### 9.2 二进制事实（逐条对上日志）
+
+| 事实 | 证据 |
+|---|---|
+| 日志行号 2689 = `0xfffffff00b7480b4`（`mov w8,#0xa81`）+ `0xfffffff00b7480c4/0c8` 取格式串 `0x…d27558` | `container_rootmount.dis` 436–441 行 |
+| 该出口紧接 `mov w19,#0x2`（`0xfffffff00b7480d0`）→ 返回 **ENOENT(2)**，跳到公共收尾 `0xfffffff00b748738` | 同上 443 行 |
+| 到该出口只有三条 `cbz` 汇聚：`0xfffffff00b747ddc`、`0xfffffff00b747e14`、`0xfffffff00b747f64`，全部指向 `0xfffffff00b74808c` | `grep 0xfffffff00b74808c` |
+| `lookup_registry_devno(dev_t, char*, size_t, bool*)`（`0xfffffff00b7315a8`，832 B）：按 `BSD Major`/`BSD Minor` 建匹配字典取 IOService；**bool 出参 = `IOObjectConformsTo(found, "AppleAPFSVolume")`**（字符串 `0xfffffff007d26d4e`，`cset w8,ne; strb w8,[x20]` @ `0xfffffff00b7318a4`） | `lookup_registry_devno.dis` |
+| `get_child_entry(IOService*, const char*)`（`0xfffffff00b748940`，260 B）：**遍历 IOService plane 子项，用 `IOObjectConformsTo(candidate, name)` 按类名匹配**，不是按注册名取第一个同名节点 | `get_child_entry.dis` |
+| 控制流：`rootedRamdisk()` 为真 → 2626 `boot from ramdisk`；为假 → `lookup_registry_devno(devno)`；返回 0 → 2646 `Can't find (IOMedia) object in IORegistry for devvp`；`!isVolume` → `get_child_entry(x19,"AppleAPFSContainerScheme")` → `get_child_entry(scheme,"AppleAPFSMedia")`，任一为 NULL → 2689 | `container_rootmount.dis` 220–450 行 |
+
+**round17 日志只出现 2689，没有 2626、也没有 2646**。所以：`rootedRamdisk()` 为假、`devno=(1,10)` 能查到符合
+`IOMedia` 的节点，失败点严格落在 `AppleAPFSContainerScheme → AppleAPFSMedia` 这条**向下找子节点**的链上。
+
+### 9.3 与三条基线 + 8 Gen 3 参考的对照（关键差异）
+
+| 项 | 我们（round17） | 基线① uefi-houji | 基线② Kizashi3/UniXNU-houji | 基线③ UniXNU-sheng | 8Gen3 参考 caihong |
+|---|---|---|---|---|---|
+| `houji-rootauth-skip` / VerifiedRoot 策略 | **无** | —（固件侧无此项） | **有 `houji-rootauth-skip=1`** | 用 `payload.root_policies`(`root-policies.bin`) + `VerifiedRoot` | 用 `VerifiedRoot`（同 sheng 机制） |
+| 根分区指定 | 靠 `fallbackNames[]` 前置 `unixnu-root` | — | **`houji-root-partition=ios18`** | `root_match_volume_uuid=04769D26…` | `[root] os/systemos/app_volume_uuid` 三项显式 |
+| `root_match_volume_uuid` | `A7672058…`（OS 窗口） | — | `310CE5D1…`（sheng 安装卷，本机无效） | `04769D26…`（自身安装卷） | `A1F403C5…`（= OS 卷） |
+| `boot-uuid` / `apfs-preboot-uuid` | **未传** | — | 未传 | 未传 | **两者都传**（同值） |
+| `apfs-boot-shim` | `1` | — | 无 | `1` | 无 |
+| `NativeUfs.cpp` 差异 | 与基线②只差 1 处：非 cache 映射的零页写法（`volatile 64-bit` 存 + `dsb sy`，避免 DC ZVA 在 device 内存上 Alignment Fault） | — | 原件用 `bzero`+`cacheCivac` | 用 ShengUfs（另一份驱动） | 用 ShengUfs |
+
+结论性判读：
+1. **「根 = OS 窗口卷」这个选择本身与 8Gen3 参考一致**（caihong 的 `root_match_volume_uuid` 就是 OS 卷 UUID），
+   所以 9.2 里 `Got boot device = …/AppleAPFSContainerScheme/AppleAPFSMedia`、`BSD root: disk7` 是符合预期的，
+   不能据此说「根指错了」。
+2. 真正的差集是 **VerifiedRoot 授权链**：基线② 显式传 `houji-rootauth-skip=1` 关掉 `native_verified_block_root_authorized`
+   与 `native_verified_block_manifest_sha384`（`NativeUfs.cpp:4479/4489`，两处都要求该 boot-arg 才返回 1）；我们没传，
+   于是这两支恒返回 0。日志里 `apfs_extract_rot_hash_arm … could not retrieve system-volume-auth-blob` +
+   `import_ibot_forwarded_rothash … failed with error 2` 是同一条 ENOENT 链的前置表现，**与 2689 是否同一出口尚未证实**，
+   但它解释了为什么我们连 ROT 都没过。
+3. 未做（下一轮候选，按"一次只验一个变量"排序）：① 只加 `houji-rootauth-skip=1` 重发；② 若仍 2689，再加
+   `boot-uuid`/`apfs-preboot-uuid`（照 caihong 显式给 OS 卷 UUID）；③ 若仍失败，再在 NativeUfs 侧加一条
+   「devno 命中节点的类名 + 父链」只读打印（不用 trap 探针），确认 `x19` 到底是容器媒体还是卷媒体。
