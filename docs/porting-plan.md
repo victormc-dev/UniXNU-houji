@@ -192,3 +192,25 @@
 - 复算结果：打三处补丁后 PE SHA-256 = `da42c0f63f32828d8f45c2aa2efec1d6856ad67646875e98438f26ba4d86ebe1`，与上游 `b0b17257…` 内 UFSDxe 逐字节一致；当前工作树 `Binaries/.../UFSDxe/UFSDxe.efi` 已是该态，`.stock` 为原厂。
 - 已发 Issue #2 评论 `8294138510`（双语：复算表 + fw23 断言原文 + 向 ShmBridge 安装失败的前置依赖提问）。
 - 下一步：重建 fw24 FD/boot.img 上机；发车前按规矩弹窗确认相机就位。
+
+### J 补遗（2027-01-02，fw24 上机：越过 listener 断言，进到 UniXNU 菜单）
+
+**产物哈希**
+- FD `da4ffd0f6e4f390e7b2c0dc3cdc46ebc0fae03086487050c2dacd36746263fe0`（3,145,728 B）；内嵌 UFSDxe PE 复核 = `da42c0f6…`（三处补丁对齐上游）。
+- 菜单镜像 `work/fw24/houji-fw24-menu.img` `ef6b7384d6505b1b4cd2de0a01328d531d35b497b65d9ed8585203a15b87da4c`（186,738,688 B）。
+- 非菜单 `boot.img` `d96763800770310a89430c078b65d474a6f74dc63e2f8145ca08e5256993ae30`（默认 xnu 条目，超时自动引导）。
+
+**帧证据（四连拍，同一轮 fw24）**
+1. `IMG_0842` vendor DXE：PurUtils/Rpmh/Npa/Vcs/Clock/ICB/DALTLMM/I2C → **UFSDxe LOAD/START/RETURN Success**，无 `RpmbListener.c:160` 断言；随后 DRInfoDxe、ConfigWordsDxe、PILProxy、ButtonsDxe、SmbiosTable、Iort、CapsuleRuntime、RealTimeClock、HiiDatabase；`PrepareRfsProtection: Failed to Locate SCM Protocol, Not Found`（已知非致命）；UniXNUDxe/HoujiInitrdDxe；`HoujiGpuPowerDxe` 全流程：12 路 clk + 9 路 map + 3 路 enable、ACP complete=1、domain enable、cold-HUB 200MHz，`result Success complete=1 phase=6 code=0`。
+2. `IMG_0843` BDS：`[STORAGE] LOAD/START 41EBB6A6-… ShmBridgeDxeLA`，**`SHM START STATUS: Success LOCATE_STATUS: Success PROTOCOL: A42320A8`**；`ScmDxeCompat IsArmV8Smc() return TRUE`；`RPMBListenerInit: RPMB Listener, Status 0x00000009 / Failed to initialize RPMB Listener, Status 0x00000009`；`GPTListenerInit: GPTListenerParams is NULL / Failed to initialize GPT Listener, Status 0x00000009`；TzDxeLA、BootGraphicsResourceDxe；`CreateFvBootOption: Failed to Read EFI Application Section… Not Found`、`RegisterFvBootOption: Failed to Create a New FV Boot Option! Not Found`。
+3. `IMG_0844`：`SetupKeypad: Failed to Locate STI Device Path! Not Found`。
+4. `IMG_0845`：**UniXNU 菜单渲染成功**，version 0.1.0，`config \EFI\UniXNU\unixnu.toml`；`[Bds] Connect ConIn failed - Not Found!!!`；条目 `1 Houji fw24 - Restart` / `2 Power off`；`diag FAT=10 [0]HOUJIXNU [1]LOGFS`；`drivers 0 loaded / 0 failed`，`kits 0`，`acpi 0`，`blk 132 max 502448MB`，`pci0 us…`。
+
+**结论**
+- 孪生 4 字节规避生效：原 `RpmbListener.c:160` / `GPTListener.c:163` 断言不再 halt，UFSDxe RETURN Success，链路走到 BDS/菜单。
+- **假设 A 本轮不成立**：ShmBridgeDxeLA 实际 START + LOCATE 均 Success，`9C1EB71F…` 协议已安装（句柄 `A42320A8`）。RPMB/GPT listener 仍报 `0x9`/NULL，需区分：补丁直接跳过 alloc 回调导致的 listener NULL，还是真实 SCM 协议未就绪。
+- 现存非致命告警（未阻断菜单）：RfsProtection SCM Not Found；ButtonsDxe 找不到 PmicGpioProtocol（0xE）；ConfigWords 分区读写 Not Found；ConIn/SetupKeypad STI 设备路径缺失（手机无键盘输入，菜单当前无法手选）；FV Boot Option 注册 Not Found。
+
+**下一步**
+- 用非菜单 `boot.img`（`d9676380…`）自动引导默认 xnu 条目，看内核阶段结果；发车前弹窗确认相机就位。
+- 根因待查：`ScmDxeCompat` 在 `IsArmV8Smc TRUE` 之后是否成功 Install `QcomScmProtocol`（`77ED108D…`）；RfsProtection 与 listener 的 `0x9` 是否同源。
