@@ -176,6 +176,13 @@ kernel_args = [
   "aks-sls=3",
   "aks-data-identity=1",
   "aks-keybag=1",
+  # round19：根挂上后 launchd 被 AMFI 拒（platform binary not in trust cache）→ init 被杀 →
+  # panic "unexpected SIGKILL of launchd"。基线 Kizashi3/UniXNU-houji 的 boot-args 里本来就有这三条，
+  # 我们之前漏了：amfi_get_out_of_my_way 关掉 AMFI 强制、cs_integrity_skip 跳过代码签名完整性、
+  # cs_blob_lax 放宽签名 blob 校验（无 Apple trustcache 时让 /sbin/launchd、/usr/lib/dyld 通过）。
+  "amfi_get_out_of_my_way=1",
+  "cs_integrity_skip=1",
+  "cs_blob_lax=1",
   "offline-hid-input=1",
   "offline-hid-home=1",
   "touch=4",
@@ -229,10 +236,18 @@ persistent_data = true
 chip_id = "6050"
 # [TODO] 内存布局待按 houji 实机与 UEFI 内存图核验；sheng 用 6GiB universal window。
 owned_memory_size = "0x180000000"
-# houji 的根卷 = SHNGROOT 的 OS 窗口卷（NativeUfs 发布顺序里 OS 最后发、就是被等的根）。
-# 原值 310CE5D1-… 是 sheng 的安装卷 UUID，与本机 unixnu-root 无关，导致 bsd_init 挂根死循环
-# "rootvnode is not set"。下面的 UUID 取自 round16 实机日志 NativeUfs: OS discovered child IOMedia UUID=…
-root_match_volume_uuid = "A7672058-6BF2-44D4-AE1F-CBF9CF814C0D"
+# 根卷 = SHNGROOT 的 OS 窗口里的 **APFS 卷**（AppleAPFSVolume 叶子，disk7s1），必须是 APSB 的 vol-uuid。
+# 教训（round17/18 的 container_rootmount:2689 根因，上游 Kizashi3 确认）：之前填的 A7672058-…
+# 是**容器 UUID**（NXSB 的 nx_uuid，挂在中间节点 AppleAPFSMedia / disk7 上）。用容器 UUID 时
+# IOObjectConformsTo(found,"AppleAPFSVolume") 为假 → 走 !isVolume 分支去向下找
+# AppleAPFSContainerScheme（那是父节点）→ 返回 NULL → 2689 ENOENT → vfs_mountroot errno 19。
+# 正确路径应为 …/AppleAPFSMedia/AppleAPFSContainer/<Volume>@1（BSD root: disk7s1），isVolume 为真。
+# 下面这个值取自本机构建产物的 OS 窗口二进制（不是日志猜的）：
+#   userdata-root.img 根 manifest: OS 窗口 off=0x100000 size=0x35fe00000
+#   窗口 block0  @@0x20 = "NXSB"，nx_uuid@0x48 = A7672058…（容器 UUID，即旧值）
+#   窗口 +0x1a2ba000 @@0x20 = "APSB"，obj type=0xd、fs_index=0、fs_flags=0x1、
+#     volname@0x2c0 = "Macintosh HD"、vol_uuid@0xf0 = 84581E99-85BE-4957-AC53-2947E887B3E4
+root_match_volume_uuid = "84581E99-85BE-4957-AC53-2947E887B3E4"
 
 [payload.runtime]
 tool = "scripts/build-houji-runtime.py"
