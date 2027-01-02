@@ -162,3 +162,10 @@
 - 解决什么问题：把「2689 究竟为什么找不到 media」确定成一个可被上游直接回答的拓扑问题，而不是继续盲试 boot-arg。同时本轮把矛盾点固化为三字段不一致：`BSD root: disk7` / `major 1, minor 10` / `spec_open si_devbsdunit=6`；并确认 OS 卷媒体**确实已发布**（`NativeUfs: OS discovered child IOMedia UUID=A7672058-…` 后接 `OS volume ready`，`mediaWithUuidExists` 递归回溯父链证明它是 OS 窗口的子孙节点），因此 2689 的成因是「向下找 scheme/media 没命中」，不是「卷没发布」
 - 文件：`porting.toml`（本条）；上游评论正文同文存 `work/round18-offline/issue4-comment.md` 备份
 - 结果：**等上游答复**。变量②（`boot-uuid`/`apfs-preboot-uuid`）按机制判断不改注册表拓扑，暂不烧；变量③（只读 IORegistry 类名/父链一次性转储）需重编内核，等答复后再定
+
+## 2027-01-02T21:35:00+0800
+- 改了什么：按用户指示为根卷问题**另开一条线**，新分支 `sheng-root-line`（自 `997e24e` 切出）。本线只碰根卷/授权/镜像布局，不动 storage 读路径、DMA 零页、探针与 `houji-boot-guard`。产出：`docs/sheng-root-line.md`（sheng vs 我们的 8 项对照表 + 结论 + S1/S2/S3 变量顺序）、`docs/reference/sheng/{RootLayout.h,RootPublication.h,RootLayout.diff}`（取自 `UniXNU/ShengUfs@main`，供逐项复刻）
+- 对照什么：基线③ 体系里的 sheng 实现——`UniXNU/ShengUfs` 的 `NativeUfs.cpp`(175971 B)/`RootLayout.h`/`RootPublication.h` 与 `UniXNU/UniXNU-sheng` 的 `board.toml` 的 `os_overrides.macos-27.3-26C5035r`（与我们同目标构建）；并与基线② houji 上游的同名头文件交叉核
+- 解决什么问题：把"复刻 sheng"从口号变成可执行差集。关键测量结果：**`RootPublication.h` 两边 sha256 相同（`3c289b44…`）**，即窗口发布层（SystemOS→App→OS 顺序、`publish_done`）不是差异点，禁止在没有证据时改它；sheng 真正特有的三层是 ①根 manifest v2 + `objects[4]`（我们 `RootLayout.h:208` 只有 v1）② `payload.root_policies` + `VerifiedRoot` 组件（我们无键、无驱动、`build-houji-source-storage.py` 不产出）③ `payload.runtime.boot_shims`（我们只有 bootarg `apfs-boot-shim=1`，没有 `bootshim/apfs_boot_util` 进 addon）。并记录硬约束：这三层全部位于 `container_rootmount` 之后（授权层/launchd `mount-phase-1`/镜像布局），**复刻它们不能直接解 2689**；且 S2 需 `scripts/policies/<os_profile>` 的 Apple 签名 fixtures（`manifest.header.bin`+`trusted-key.bin`+`verification.json`），我们不可自造，唯一出路是框架 `root_policies.py` 的本地重签路径 `build/verified-root-<name>`
+- 文件：`docs/sheng-root-line.md`、`docs/reference/sheng/`、`porting.toml`
+- 结果：**离线完成，未上机、未重编**；分支 `sheng-root-line` 独立于 `master`。下一步建议顺序：S3（boot_shims addon，不依赖签名，可离线核产物）→ 主线变量③/上游答复 → 才考虑 S1（需 installer 同步写 v2 manifest）

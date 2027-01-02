@@ -1,0 +1,228 @@
+--- drivers/NativeUfs/RootLayout.h	2027-01-02 19:17:52
++++ docs/reference/sheng/RootLayout.h	2027-01-02 21:17:54
+@@ -16,22 +16,16 @@
+   uint32_t gptHeaderCrc, gptEntriesCrc, gptEntryCount;
+   uint32_t windows;
+   RootWindow window[4];
++  uint32_t objects;                       // version 2: data the kernel reads itself (policy tables, firmware)
++  RootWindow object[4];
+   uint32_t manifestStatus;                // 0 ok, 1 no manifest magic, 2 bad version/count, 3 hash, 4 bounds, 5 names, 6 overlap, 7 attributes
+   uint32_t magic0, magic1;                // first 8 bytes of the partition's first block
+   uint32_t ext4Magic;                     // 16 bits at byte 1080 of the partition (0xef53 on Linux ext4)
+   uint32_t ext4Blocks;                    // s_blocks_count_lo at byte 1028
+ };
+ 
+-static uint8_t *gScratch = nullptr;
++static uint8_t gScratch[kDataMax];
+ 
+-static inline bool ensureScratch (void)
+-{
+-  if (!gScratch) {
+-    gScratch = static_cast<uint8_t *> (IOMalloc (kDataMax));
+-  }
+-  return gScratch != nullptr;
+-}
+-
+ static uint32_t le32 (const uint8_t *at)
+ {
+   return uint32_t (at[0]) | (uint32_t (at[1]) << 8) | (uint32_t (at[2]) << 16) | (uint32_t (at[3]) << 24);
+@@ -62,13 +56,22 @@
+   return used != 0;
+ }
+ 
+-// Find the partition named "userdata" in LUN 0's primary GPT (4096-byte sectors), then read the
+-// manifest at its first block. Read-only. Returns false only if the GPT itself is unusable.
++static bool rootNameEquals (const uint8_t *entry, const char *name, size_t sizeWithNul)
++{
++  for (size_t c = 0; c < sizeWithNul; c++) {
++    if (entry[56 + 2 * c] != static_cast<uint8_t> (name[c]) || entry[57 + 2 * c] != 0)
++      return false;
++  }
++  return true;
++}
++
++// Find the partition named "unixnu" (preferred for dual-boot) or "userdata" in LUN 0's primary
++// GPT (4096-byte sectors), then read the manifest at its first block. Read-only. Returns false
++// only if the GPT itself is unusable.
+ static bool findRootLayout (RootLayout *layout, const char **why)
+ {
+   gRootDiagnostic.stage = "GPT header";
+   bzero (layout, sizeof (*layout));
+-  if (!ensureScratch ()) { *why = "scratch alloc"; return false; }
+   if (hostRead4k (0, 1, 1, gScratch) != kIOReturnSuccess) {
+     *why = "GPT header read";
+     return false;
+@@ -112,23 +115,11 @@
+     *why = "GPT entries CRC";
+     return false;
+   }
+-  char wantedBuf[36] = {};
+-  bool explicitWanted = PE_parse_boot_argn ("houji-root-partition", wantedBuf, sizeof (wantedBuf) - 1) && wantedBuf[0];
+-  // A device whose root image was flashed to its own GPT partition selects that partition; the
+-  // sheng layout keeps the image inside userdata and is the last resort.
+-  static const char *const fallbackNames[] = { "unixnu-root", "unixnu-rot", "ios18", "SHNGROOT", "unixnu", "userdata" };
+-  const int fallbackCount = static_cast<int> (sizeof (fallbackNames) / sizeof (fallbackNames[0]));
+-  auto matchUtf16Name = [](const uint8_t *entry, const char *name) -> bool {
+-    unsigned c = 0;
+-    for (; c < 36 && name[c]; ++c) {
+-      if (entry[56 + 2 * c] != static_cast<uint8_t> (name[c]) || entry[57 + 2 * c] != 0) return false;
+-    }
+-    if (c < 36 && (entry[56 + 2 * c] != 0 || entry[57 + 2 * c] != 0)) return false;
+-    return c > 0;
+-  };
+-  bool found = false;
+-  int bestPriority = 999;
+-  char matchedName[37] = {};
++  static const char unixnuName[] = "unixnu";
++  static const char userdataName[] = "userdata";
++  bool unixnuFound = false, userdataFound = false;
++  uint64_t unixnuFirst = 0, unixnuLast = 0;
++  uint64_t userdataFirst = 0, userdataLast = 0;
+   for (uint32_t index = 0; index < count; index++) {
+     const uint8_t *entry = gScratch + index * 128;
+     if (!rootEntryUsed (entry)) continue;
+@@ -144,50 +135,38 @@
+         return false;
+       }
+     }
+-    char pname[37] = {};
+-    for (unsigned c = 0; c < 36; ++c) {
+-      uint16_t ch = uint16_t (entry[56 + 2 * c]) | (uint16_t (entry[57 + 2 * c]) << 8);
+-      if (!ch) break;
+-      pname[c] = (ch >= 0x20 && ch <= 0x7e) ? static_cast<char> (ch) : '?';
+-    }
+-    uint64_t mib = ((entryLast - entryFirst + 1) * 4096ULL) >> 20;
+-    if (mib >= 64 || !strcmp (pname, "misc") || !strcmp (pname, "userdata") || !strcmp (pname, "ios18") || !strcmp (pname, "SHNGROOT") || !strcmp (pname, "unixnu")) {
+-      IOLog ("NativeUfs: GPT[%u] '%s' lba=%llu..%llu (%llu MiB)\n", index, pname,
+-             static_cast<unsigned long long> (entryFirst), static_cast<unsigned long long> (entryLast),
+-             static_cast<unsigned long long> (mib));
+-    }
+-    if (explicitWanted) {
+-      if (matchUtf16Name (entry, wantedBuf)) {
+-        if (found) {
+-          *why = "duplicate target root partition";
+-          return false;
+-        }
+-        layout->userdataFirst = entryFirst;
+-        layout->userdataLast = entryLast;
+-        memcpy (matchedName, pname, sizeof (matchedName));
+-        found = true;
++    if (rootNameEquals (entry, unixnuName, sizeof (unixnuName))) {
++      if (unixnuFound) {
++        *why = "duplicate unixnu partition";
++        return false;
+       }
+-    } else {
+-      for (int prio = 0; prio < fallbackCount; ++prio) {
+-        if (prio < bestPriority && matchUtf16Name (entry, fallbackNames[prio])) {
+-          bestPriority = prio;
+-          layout->userdataFirst = entryFirst;
+-          layout->userdataLast = entryLast;
+-          memcpy (matchedName, pname, sizeof (matchedName));
+-          found = true;
+-          break;
+-        }
++      unixnuFirst = entryFirst;
++      unixnuLast = entryLast;
++      unixnuFound = true;
++    } else if (rootNameEquals (entry, userdataName, sizeof (userdataName))) {
++      if (userdataFound) {
++        *why = "duplicate userdata partition";
++        return false;
+       }
++      userdataFirst = entryFirst;
++      userdataLast = entryLast;
++      userdataFound = true;
+     }
+   }
+-  if (!found || layout->userdataLast < layout->userdataFirst) {
+-    *why = "no matching root partition";
++  if (unixnuFound) {
++    layout->userdataFirst = unixnuFirst;
++    layout->userdataLast = unixnuLast;
++  } else if (userdataFound) {
++    layout->userdataFirst = userdataFirst;
++    layout->userdataLast = userdataLast;
++  } else {
++    *why = "no unixnu or userdata partition";
+     return false;
+   }
+-  IOLog ("NativeUfs: selected GPT partition '%s' lba=%llu..%llu (%llu MiB)\n", matchedName,
+-         static_cast<unsigned long long> (layout->userdataFirst),
+-         static_cast<unsigned long long> (layout->userdataLast),
+-         static_cast<unsigned long long> (((layout->userdataLast - layout->userdataFirst + 1) * 4096ULL) >> 20));
++  if (layout->userdataLast < layout->userdataFirst) {
++    *why = "no unixnu or userdata partition";
++    return false;
++  }
+   gRootDiagnostic.first = layout->userdataFirst;
+   gRootDiagnostic.last = layout->userdataLast;
+   gRootDiagnostic.stage = "root manifest";
+@@ -205,7 +184,9 @@
+     uint32_t version = le32 (gScratch + 8), n = le32 (gScratch + 12);
+     uint64_t imageBytes = le64 (gScratch + 16);
+     layout->manifestStatus = 2;
+-    if (version == 1 && n && n <= 4) {
++    // Version 1 holds windows only. Version 2 adds data objects (flags 3, 4096-byte blocks), which are read
++    // by the kernel and never published as block devices; a version 1 parser refuses such a manifest.
++    if ((version == 1 && n && n <= 4) || (version == 2 && n && n <= 8)) {
+       SHA256_CTX context;
+       uint8_t digest[32];
+       SHA256_Init (&context);
+@@ -219,12 +200,14 @@
+         for (uint32_t index = 0; index < n && bounds; index++) {
+           const uint8_t *entry = gScratch + 24 + 128 * index;
+           uint64_t offset = le64 (entry + 32), size = le64 (entry + 40);
+-          if ((offset & 4095) || offset < 4096 || (size & 511) || !size || offset >= imageBytes ||
++          const bool isWindow = le32 (entry + 48) == 512 && le32 (entry + 52) == 1;
++          const bool isObject = version == 2 && le32 (entry + 48) == 4096 && le32 (entry + 52) == 3;
++          if ((offset & 4095) || offset < 4096 || (isWindow && (size & 511)) || !size || offset >= imageBytes ||
+               size > imageBytes - offset || ((size + 4095) & ~4095ULL) > imageBytes - offset) {
+             bounds = false;
+             break;
+           }
+-          if (le32 (entry + 48) != 512 || le32 (entry + 52) != 1) {
++          if ((!isWindow && !isObject) || (isWindow && layout->windows == 4) || (isObject && layout->objects == 4)) {
+             layout->manifestStatus = 7; bounds = false; break;
+           }
+           unsigned length = 0;
+@@ -232,8 +215,8 @@
+           if (!length || length == 32 || entry[length] != 0) {
+             layout->manifestStatus = 5; bounds = false; break;
+           }
+-          for (uint32_t prior = 0; prior < index; ++prior) {
+-            const RootWindow &other = layout->window[prior];
++          for (uint32_t prior = 0; prior < layout->windows + layout->objects; ++prior) {
++            const RootWindow &other = prior < layout->windows ? layout->window[prior] : layout->object[prior - layout->windows];
+             if (!strcmp (reinterpret_cast<const char *> (entry), other.name)) {
+               layout->manifestStatus = 5; bounds = false; break;
+             }
+@@ -244,16 +227,22 @@
+             }
+           }
+           if (!bounds) break;
+-          memcpy (layout->window[index].name, entry, 32);
+-          layout->window[index].name[31] = 0;
+-          layout->window[index].offset = offset;
+-          layout->window[index].size = size;
+-          memcpy (layout->window[index].sha256, entry + 56, 32);
++          RootWindow &slot = isWindow ? layout->window[layout->windows++] : layout->object[layout->objects++];
++          memcpy (slot.name, entry, 32);
++          slot.name[31] = 0;
++          slot.offset = offset;
++          slot.size = size;
++          memcpy (slot.sha256, entry + 56, 32);
+         }
++        if (bounds && !layout->windows) {
++          layout->manifestStatus = 7;
++          bounds = false;
++        }
+         if (bounds) {
+-          layout->windows = n;
+           layout->imageBytes = imageBytes;
+           layout->manifestStatus = 0;
++        } else {
++          layout->windows = layout->objects = 0;
+         }
+       }
+     }
