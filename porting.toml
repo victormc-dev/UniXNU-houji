@@ -155,3 +155,10 @@
 - 解决什么问题：验证「VerifiedRoot 授权链缺失」是不是 2689 的上游成因——**结果为否**
 - 文件：`board.toml`、`work/fw35-usb-console/build/round18-{payload,bootimg}.log`、`work/fw35-usb-console/build/round18/{serial.raw,serial.decoded.log}`
 - 结果：上机（`fastboot boot` OKAY 4.196 s/0.064 s）后串口 725 行解码日志：**仍有** `container_rootmount:2689 … Can't find AppleAPFSMedia for devvp …(root_device)` → `apfs_vfsop_mount:2650 … : 2` → `cannot mount root, errno = 19`，9 次 mount 全失败；`apfs_extract_rot_hash_arm … system-volume-auth-blob` 与 `import_ibot_forwarded_rothash … error 2` 两行**与 round17 逐字相同**（该 boot-arg 对 apfs 自己的 ROT 提取无影响，它只作用于 `native_verified_block_*` 两个可被 VerifiedRoot 调用的入口）。结论：变量① 无效，2689 与 VerifiedRoot 授权链无因果关系
+
+## 2027-01-02T21:20:00+0800
+- 改了什么：**未改代码、未上机**。把 round18 之后收窄到的「devno 身份矛盾 + 2689 向下查找链」整理成中英双语报告，作为评论发到上游 `Kizashi3/UniXNU-houji#4`（<$https://github.com/Kizashi3/UniXNU-houji/issues/4#issuecomment-8307627179>），正文含逐字日志段、离线二进制事实表（`_container_rootmount 0xfffffff00b747a00`、2689 出口 `0xfffffff00b7480b4/0x...80d0`、三条 `cbz 0x...7ddc/7e14/7f64`、`lookup_registry_devno 0xfffffff00b7315a8`、`get_child_entry 0xfffffff00b748940`）、基线配置表与已排除方向，并向对方提 4 个具体问题（22G100 成功轮 mountroot 段日志、devvp 是容器还是卷媒体、26C5035r 卷媒体类名是 `AppleAPFSMedia` 还是 `AppleAPFSVolume`、对方 BSD 三联是否也矛盾）
+- 对照什么：基线② `Kizashi3/UniXNU-houji`（对方 22G100/xnu-11417 的成功路径）；本轮新增证据来自我们自己 `NativeUfs.cpp:3495 mediaWithUuidExists()` 的既有只读打印，非新探针
+- 解决什么问题：把「2689 究竟为什么找不到 media」确定成一个可被上游直接回答的拓扑问题，而不是继续盲试 boot-arg。同时本轮把矛盾点固化为三字段不一致：`BSD root: disk7` / `major 1, minor 10` / `spec_open si_devbsdunit=6`；并确认 OS 卷媒体**确实已发布**（`NativeUfs: OS discovered child IOMedia UUID=A7672058-…` 后接 `OS volume ready`，`mediaWithUuidExists` 递归回溯父链证明它是 OS 窗口的子孙节点），因此 2689 的成因是「向下找 scheme/media 没命中」，不是「卷没发布」
+- 文件：`porting.toml`（本条）；上游评论正文同文存 `work/round18-offline/issue4-comment.md` 备份
+- 结果：**等上游答复**。变量②（`boot-uuid`/`apfs-preboot-uuid`）按机制判断不改注册表拓扑，暂不烧；变量③（只读 IORegistry 类名/父链一次性转储）需重编内核，等答复后再定
