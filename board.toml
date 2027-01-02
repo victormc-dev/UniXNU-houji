@@ -119,6 +119,7 @@ sqe_sha256 = "f756bafe5f69a87161c7c53385386374a791861a574c244e845baba677993842"
 dtb = ".cache/firmware/uefi/houji.dtb"
 max_image_bytes = 201326592
 
+
 [bootimg.image]
 # 硬件验证过的小米 14 (houji) Android boot.img v0 加载地址（Kizashi3 上机确认）：
 # kernel @ 0x10008000, ramdisk @ 0xa8000000（避开 UEFI FD @ 0xa2d00000 和 ramoops @ 0xa7000000）。
@@ -142,8 +143,10 @@ size_mib = 176
 volume_crc32 = "0x0525501f"
 loader = "firmware"
 title = "Xiaomi 14 macOS 27.3 (26C5035r arm64e)"
-# [TODO] houji 实机内存 8/12/16 GiB 未确认，当前沿用 Kizashi3 的 8 GiB。
-dram_size = "0x200000000"
+# 真机实测 16 GiB（2027-01-02 TWRP root：DT ddr_size=0x10，ddr-regions 2+6+8=16GiB，MemTotal 14.80GiB）。
+# 注意：AP 物理地图含低段(0x80000000 起)+高别名段(0x8c0000000 起)，框架仅支持单段；
+# gDramSize 覆盖高别名段与否是后续固件内存映射跟进项，不在本次总量修正内。
+dram_size = "0x400000000"
 timeout = 5
 panic_screen = false
 # macOS 27.3 kernel_args：以 sheng 的 macos-27.3 override 为基线，替换 houji 板级差异。
@@ -157,7 +160,6 @@ kernel_args = [
   "native-source-storage=1",
   "native-ufs-root=1",
   "offline-mobile-graphics-load=1",
-  "offline-mobile-graphics-client=1",
   "offline-legacy-register=1",
   "offline-legacy-gop=1",
   "offline-legacy-unit-scale=2",
@@ -190,6 +192,7 @@ kernel_args = [
   "vsync=120",
   "vsync-fixed=1",
   "usb=1",
+  "usb-console=1",
   "apfs-boot-shim=1",
   "bluetooth=1",
   "als=2",
@@ -202,7 +205,11 @@ kernel_args = [
   # SM8650 timebase（sm8650.dtsi timebase-frequency=19200000）
   "timebase-hz=19200000",
   "ca-triple-buffer=1",
-  "uefi-watchdog=1",
+  # 2027-01-02 无人值守：内核在 EARLY_BOOT 接管 30s Gunyah 超时保护并标记 SDAM 启动原因，
+  # 200 s 到期先有序重启（autoreset-clean，默认 1），+40 s 仍在线则直接 PSCI SYSTEM_RESET。
+  # bootarg 采用中性命名，与上游 sheng 同功能参数的对应关系见移植 README。
+  "houji-boot-guard=1",
+  "autoreset=200",
   "vm_compression_limit=163840",
   "ci-mps=0",
   "fingerprint=1",
@@ -210,13 +217,18 @@ kernel_args = [
 
 [payload.adt]
 unique_chip_id = "required"
+# /chosen/kernel-ctrr-to-be-enabled = 1（无此行 XNU 会在 sdt_init 的 DTrace 断言处 panic）
+kernel_ctrr = 1
 packed_data_ramdisk = true
 persistent_data = true
 # macOS 模拟 Apple 芯片 T6050（Mac17,11），与设备 SoC 无关（sheng macOS 27.3 基线）。
 chip_id = "6050"
 # [TODO] 内存布局待按 houji 实机与 UEFI 内存图核验；sheng 用 6GiB universal window。
 owned_memory_size = "0x180000000"
-root_match_volume_uuid = "310CE5D1-07CB-493B-9872-12749DCF1069"
+# houji 的根卷 = SHNGROOT 的 OS 窗口卷（NativeUfs 发布顺序里 OS 最后发、就是被等的根）。
+# 原值 310CE5D1-… 是 sheng 的安装卷 UUID，与本机 unixnu-root 无关，导致 bsd_init 挂根死循环
+# "rootvnode is not set"。下面的 UUID 取自 round16 实机日志 NativeUfs: OS discovered child IOMedia UUID=…
+root_match_volume_uuid = "A7672058-6BF2-44D4-AE1F-CBF9CF814C0D"
 
 [payload.runtime]
 tool = "scripts/build-houji-runtime.py"
