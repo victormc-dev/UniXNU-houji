@@ -81,7 +81,7 @@
 
 ## 已知待核验的板级事实
 
-- houji 实机内存 8/12/16 GiB（当前沿用 Kizashi3 的 8 GiB）
+- houji 真机实测 **16 GiB**（2027-01-02 TWRP root）；`dram_size`/DTS 内存段已改 16 GiB（0x400000000）。跟进：高别名段(0x8c0000000 起)是否需扩 gDramSize span，参照 fuxi/yoga。
 - macOS 27.3 卷 UUID（需 seed 生成时确定，当前注释掉）
 - `data_gib` / `size_mib` 按 houji userdata 实际空间（~119 GiB）重算
 
@@ -214,3 +214,104 @@
 **下一步**
 - 用非菜单 `boot.img`（`d9676380…`）自动引导默认 xnu 条目，看内核阶段结果；发车前弹窗确认相机就位。
 - 根因待查：`ScmDxeCompat` 在 `IsArmV8Smc TRUE` 之后是否成功 Install `QcomScmProtocol`（`77ED108D…`）；RfsProtection 与 listener 的 `0x9` 是否同源。
+
+### K 补遗（2027-01-02，非菜单轮：kernel.macho 读取 `Bad Buffer Size`，定位为 128MiB 限幅）
+
+**屏照原文**：`HOUJI` / `XNU: reading kernel.macho` / `HOUJI XNU: load failed: Bad Buffer Size`。
+
+**定位**
+- 报错来自 `uefi-houji/UniXNUPkg/Driver/DarwinBoot/DarwinBoot.c`（`houji.dsc:103` 编译的就是这个包）。`ReadFile()` 唯一的 `EFI_BAD_BUFFER_SIZE` 分支在 `DarwinBoot.c:847-850`：目录 / `FileSize==0` / `FileSize > Limit` 三选一。
+- 基线复核：本地 `DarwinBoot.c` 与 `origin/main` 逐字节一致（`git diff` 为空）；上游 `origin/main:1645` 内核读取 Limit 同样是 `SIZE_128MB`，通用上游 `KERNEL_LIMIT = SIZE_256MB`。
+- payload FAT 本地 `mdir` 实测：`kernel.macho` = **143,065,088 B（136.44 MiB）**，`SIZE_128MB` = 134,217,728 B（128.00 MiB），**超出 8,847,360 B（8.44 MiB）**；同目录 `kernel.macho.adt` 18,236 B 正常可见。非卷挂载/缺文件问题。
+- 侧车限幅未超限：ADT 16MB、trustcache 16MB、gpuaddon 64MB；payload 当前无 trustcache/vroot/gpuaddon 侧车（`NOT_FOUND` 被容忍）。
+
+**改动**
+- `DarwinBoot.c:1645`：内核 `ReadFile` Limit `SIZE_128MB` → `SIZE_256MB`（对齐通用上游 `KERNEL_LIMIT`）；窗口 2GB，136 MiB 内核在容量上无冲突。
+
+**fw25 产物哈希**
+- FD `569d2b23125b2fc1fb5105deecc6a172e009537ca792e6f3cb90953f65526336`（3,145,728 B）；UFSDxe FFS `pe32[4:]` 复核 = `da42c0f6…`（三处补丁态未变）。
+- 新 DarwinBoot.efi `6657325e…`（旧 `ed608c1f…`）；反汇编内核读取调用现场 `mov w2,#0x10000000`（256 MiB），ADT/trustcache 仍 16MB、gpuaddon 仍 64MB。
+- 非菜单 `boot.img` `ed06cdc0ddb72fd468620f157ceb3aa61131e10ab08ecd16f91cd3d98d858345`（186,738,688 B）；payload.img `07898607…`（未变，Jan 1 10:25）；dtb `de390458…`。
+- 待上机：`fastboot boot` 该镜像；发车前弹窗确认相机就位。
+
+### L 补遗（2027-01-02，fw25 上机：越过 128MiB 限幅，卡在 Mach-O 校验 `Unsupported`；定位为 arm64e MH_FILESET 解析缺失）
+
+**屏照原文**：`HOUJI XNU: validating ARM64 Mach-O` / `HOUJI XNU: load failed: Unsupported`；菜单条目 `1 Xiaomi 14 macOS 27.3 xnu`、`2 Restart`；底部 `DARWINBOOT: no previous handoff breadcrumb (magic=0x14003500)`。
+
+**头部实测**（本机 python 直解 `kernel.macho`）
+- magic `0xfeedfacf`，cputype `0x0100000c`（ARM64）；**cpusubtype raw `0xC0000002`（低 24 位=2，arm64e）、filetype=12（MH_FILESET）**，ncmds=97，sizeofcmds=7024；顶层 entry `0xfffffff00bcbd490`。
+- 首条 `LC_FILESET_ENTRY`（cmd `0x80000035`）成员名 `com.apple.kernel`，成员 Header 文件偏移 `0x198000`；成员 ft=2、subtype `0xC0000002`、flags `0x80218001`（高位置位），entry 与顶层一致。
+- 顶层 10 段：`__TEXT`/`__PRELINK_TEXT`/`__DATA_CONST`/`__DATA_SPTM`/`__TEXT_EXEC`/`__PRELINK_INFO`/`__DATA`/`__LINKEDIT`/`__KLDDATA`/`__BOOTDATA`；入口落在 `__TEXT_EXEC`（maxprot=0x5，EXEC 位在）；段间无重叠；基址 `0xfffffff007004000`、窗口 `0x8870000`（约 136 MiB），2GB 窗口内。
+- 顶层无 `LC_SYMTAB`（cmd2，Nsyms=0）；符号查找路径在 `Nsyms==0` 时安全返回 0，探针降级不崩。
+
+**根因**
+- houji 分叉 `ParseKernel`（`DarwinBoot.c` 旧 867-941 行）头部校验：`subtype != 0 || filetype != 2` 直接 `EFI_UNSUPPORTED`；只有单层段/入口解析，**无 `LC_FILESET_ENTRY` 成员遍历层**。arm64e 子类型与 FILESET 文件类型均被拒。
+- 通用上游拆成 `ParseKernelHeader(Data,Size,Header,Kernel)` + `ParseKernel` 两层：头部校验放宽为 subtype 低 24 位 ∈ {0,2}、根 filetype ∈ {2,12}、成员 filetype=2；顶层 ft=12 时遍历 `0x80000035`，按名定位 `com.apple.kernel`，按成员 Header 偏移递归 `ParseKernelHeader`，并校验成员段被父段覆盖、成员 Entry 与顶层 Entry 一致。
+
+**改动（对齐通用上游，保留 houji 特有逻辑）**
+- 旧 `ParseKernel` 改名 `ParseKernelHeader`：偏移全部参数化到 `Header`；头部条件按上游放宽；**保留 houji 分叉自有的 `Command==0x2` LC_SYMTAB 符号表分支**（Symoff/Nsyms/Stroff/Strsize，供后续板级探针）。
+- 新增 `ParseKernel` 包装层（上游 214-288 行逐字移植）：先 `ParseKernelHeader(…,0,Kernel)`；非 FILESET 直接返回；FILESET 遍历成员，覆盖校验（Header 文件偏移/VA 命中父段）+ 成员 ft/subtype/flags 高位/Entry 一致性 + 成员段父段覆盖校验。
+- 本机复算全部通过：entry 一致、96 个成员段均被父段覆盖、顶层无重叠、`com.apple.kernel` 成员 Header `0x198000` 命中父段 `__PRELINK_TEXT`（foff=0x8000，VA 0x…719c000 一致）。
+- 未动 D3/PMGR/AMFI/IMG4 hook、向量探针、ConsoleMirror 等板级逻辑；`WINDOW_SIZE=2GB`、`BLOCK_SIZE=SIZE_2MB` 维持 houji 原值。
+
+**fw26 产物哈希**
+- FD `039ab816f0bcfbfcf80af734d2d8313af09ba761fb48e2ac6ea982db5d30d0aa`（3,145,728 B）；UFSDxe 复核 = `da42c0f6…`（三处补丁态未变）；dtb `de390458…`；shim 352 B；payload.img `07898607…`（未变）。
+- 新 DarwinBoot.efi `7b226eb5389fe288dcfd6ac74228504638b61ccc88999184281a1d89d29835d5`（strings 含 `com.apple.kernel`，FILESET 包装层已编入）；反汇编内核读取现场 `mov w2,#0x10000000`（256 MiB 限幅保留）。
+- 非菜单 `boot.img` `d2ef8809307560a60c504f9e842a4aee5e0c3ab2ce23d148e0323eb05f610aff`（186,740,736 B）。
+- 待上机：`fastboot boot` 该镜像；发车前弹窗确认相机就位。
+
+### M 补遗（2027-01-02，fw26 上机：越过 Mach-O 校验，固件阶段 EL1 data abort；定位为 PatchLateBridge 前置 Context 槽为 0 下溢解引用）
+
+**屏照原文**（IMG_0847）：ARM64 异常寄存器转储；`ESR 0x96000005`、`FAR 0x18B900078A`、EC `0x25`、IL `1`、ISS `0x5`；`Data abort: Translation fault, first level`；`ASSERT [ArmCpuDxe] CpuExceptionHandlerLib,c(438)`；`Synchronous Exception at 0x…A4210E68`。
+
+**反汇编解码**（运行时镜像基址 B=`0xA4200000`）
+- ELR RVA `0x10E68` = `ReadUnaligned32`（U32）内 `ldrb w8,[x19,#2]`；x19=`0x18B9000788`=入参 x0。调用点 RVA `0xd150: bl 0x10e3c`，返回 `0xd154`；同函数另有 `bl 0x10ef0`（U64）。
+- PDB inlinee 编号 0x1039=PatchEarlyVectors、0x103A=PatchKernelProgress、0x1041=PatchLateBridge，均 LTO 内联进 `Boot`（父 2432）。
+- 0xD000–0xE3D4 段为内联探针；0xd150 现场：`ldr w24,[x8,x26,lsl#2]`（32 位偏移表 @rdata `0x13000+0x11c`，8 项）、`x0=x8+x24`、`bl U32`；循环计数 `x26` vs `8`。与 `PatchLateBridge` 的 `Offsets[8]` 八站点循环逐一对上。
+
+**根因（复算逐字节命中）**
+- 依赖链：`PatchKernelProgress` 写 `Context[28..33]`（Returns[0..5]，行 717）与 `Context[54]`（行 722）；`PatchLateBridge` 行 1227 `ArmInit = Address + Context[33] - Kernel->Base - 4`。
+- 本 27.3 内核签名与老钉住内核不符，`PatchKernelProgress` 在站点签名校验（行 707-711）提前 `EFI_UNSUPPORTED`，**未回填 Context 槽**；`Context[33]=0`。
+- 复算（Address=`0x8C0004000`，Base=`0xfffffff007004000`）：`ArmInit = 0x8C0004000 + 0 - 0xfffffff007004000 - 4 = 0x18b8fffffc`；`Site = ArmInit + Offsets[0]=0x78c = 0x18B9000788`，与 FAR `0x18B900078A`（Site+2）一致。
+- 顺序缺陷（基线 `origin/main` 既有，非本轮解析引入）：`PatchLateBridge` 的八站点解引用循环在**钉住镜像 extent 校验（旧行 1287）之前**执行；老钉住内核上 Context[33] 已被回填，掩盖了该顺序问题。我方 FILESET 解析放开后执行流首次到达此探针才暴露。
+
+**改动（只修根因，不禁用探针）**
+- `PatchLateBridge`：把钉住镜像 extent 校验（`Kernel->Base != 0xfffffff003dc8000` 或 End 区间 `0x8000000..0x84000000`）上移到函数最前（变量声明之后、StubBytes 守卫与八站点循环之前），任何由前置 Context 槽派生地址之前先校验；非钉住镜像干净 `EFI_UNSUPPORTED` 返回，不再下溢解引用。
+- 复核其余探针：`PatchEarlyVectors`（766/777）、`PatchKernelProgress`（633/644/682/699）所有站点/目标在解引用前都做了 `Address..Address+Used` 范围校验；同类下溢解引用隐患仅 LateBridge。
+- 解析层复核：我方 `ParseKernelHeader/ParseKernel` 与通用上游 136-208/214-288 一致（仅多保留 houji 特有 `Command==0x2` LC_SYMTAB 分支）；Base/End/Entry 取自顶层段，`0x7004000`/`0xf874000` 正确，未算错。
+
+**fw27 产物哈希**
+- FD `9bb333edd0c37bc3162d02813c9ae128b06de6aeec5ec8e3a6f672a0ccbd85170645a6438212358e43b34c9e98c31be8da005d110c0450145360bb1de8453a68`（3,145,728 B）；新 DarwinBoot.efi `cf40b2d0…`（OUTPUT，94,208 B）。
+- boot.img `44a97eccd5489eb3bc34a20fde5ae92bbf19b9eaeefe9a30fddd612ef82200d7534980139d4b28ce3e1d5897ecfc3433508337ec0f4af880da1051e9c291005f`（186,740,736 B）；本地副本 `work/fw27/houji-fw27-boot.img`。
+- 待上机：`fastboot boot`；发车前弹窗确认相机就位。预期 LateBridge/Progress 等老钉住探针全部 skip（`DARWINBOOT: late bridge skipped` / `progress hooks skipped`），若仍在固件阶段 data abort 需继续反汇编下一探针。
+
+**fw27 上机（待屏照回填）**
+- `fastboot -s ca4c0d7e boot work/fw27/houji-fw27-boot.img`：Sending 182364 KB OKAY 4.199s，Booting OKAY 0.064s，Finished。
+- 下发后 22s：adb/fastboot 均无枚举（未回系统、未留 fastboot）；待屏照确认是停在固件 ASSERT/探针 skip 画面，还是已复位复位吞日志。
+
+**fw27 屏照判读（固件已过探针，停在退出引导服务前后）**
+- 探针实际输出：`HOUJI-D3: patched early vectors at 0x8C4CBCE0`；`HOUJI-CINIT-v14: signature mismatch site=2 word=0xEB0900A5 want=0x05033B9F`（Progress 提前退出，未回填 Context）；`HOUJI-SRTRACE-v1: _shared_region_trace_level not in the symbol table`；`DARWINBOOT: progress hooks skipped: Unsupported`；`HOUJI-LATE-v14: image extent 0xfffffff007004000..0xfffffff00f874000 is not the pinned cache`；`DARWINBOOT: late bridge skipped: Unsupported`。
+- 退出前打印：`DARWINBOOT: ARM64 va=0xfffffff007004000 pa=0x8C0004000 args=0x8CCB74000 entry=0x8C4CBD490 owned=0x1800000000`；`ramdisk pa=0xAFAD50000 in=0x13FB090 expanded=0x190000000`；`video base=0xFC400000 row=4800 w=1200 h=2678`；`inputs validated: exiting boot services`；`HOUJI-PMGR-v17: ENTRY 0x8C4CBD490 ARGS 0x8CCB74000`；`STEP 0 before ExitBootServices`。此后无新增 DarwinBoot 行，adb/fastboot 均不枚举。
+- 复核（均与上游/基线一致，未漂移）：Args 填充（Revision/Version=2、VirtualBase/PhysicalBase/MemorySize/TopOfKernelData/Video/DeviceTree/CommandLine）与通用上游 1237-1247 行逐字段一致；BootArgs.h ABI 一致；退出循环 GetMemoryMap/ExitBootServices/重试顺序未改；内核入口 `0x140006f3` B 分支段内有效（目标 `0xbcbf05c`），首条 `msr spsel,#0`/`daifset,#15`/`mov x20,x0`，从 args +8/+0x10/+0x18 读 VirtualBase/PhysicalBase/MemorySize，为标准 XNU start。
+- 窗口：WINDOW_SIZE 宏=0x80000000(2GB)，但 ADT 给出 WindowSize=0x180000000(6GiB) 覆盖宏（行 1757）；high DDR 0x980000000/0x180000000，基线设计。
+- 待区分两假设：(a) ExitBootServices 自身挂死/返回错误后 CpuDeadLoop（framebuffer 未被 DarwinEnter 重绘，屏上 UEFI 文字仍完整，倾向此侧）；(b) 已进内核早期干净挂起/被掩盖的异常。下一步 fw28 仪表化：循环内打印 GetMemoryMap Status/MapSize、ExitBootServices Status，确认是否到达 DarwinEnter。
+
+**fw28 仪表化上机（待屏照回填）**
+- 退出循环加打印：`memmap ok attempt=%lu mapsize=%lu key=%lx stride=%lu`；失败 `memmap failed status=%lx`；`ExitBootServices status=%lx attempt=%lu`。
+- boot.img `964b22940f293951cd66816800ab75856d49b1b7d3b9eba9cd4b71dc349a3d8c6be23b707e941b969c1a727af24f3f1c6e90fcab49fbeb4eac07e69a0d46eb03`；本地副本 `work/fw28/houji-fw28-boot.img`。
+- fastboot boot OKAY 后 15s 仍无 adb/fastboot 枚举；待屏照读 memmap/EBS status 行，判定 EBS 挂死/失败还是已进 DarwinEnter。
+
+**§N EBS INVALID_PARAMETER 复核与临界区还原（2027-01-02，Codex 咨询 + 本机独立复核）**
+
+- 现象：fw28 退出循环三拍 `ExitBootServices` 均返回 `0x8000000000000002`（EFI_INVALID_PARAMETER，码 2）；`GetMemoryMap` 成功（mapsize=4224、stride=48、88 描述符）。
+- Mu 判定链（本机源码复核）：`CoreExitBootServices`(DxeMain.c:778-809) 不校验 ImageHandle；唯一错误返回透传 `CoreTerminateMemoryMap(MapKey)`(Page.c:2419-2474)。码 2 仅三处：(a) `MapKey != mMemoryMapKey`(2466-2468)；(b1) runtime 段 Start 未对齐；(b2) runtime 段 End+1 未对齐。Key 比较先于对齐检查。
+- 粒度：AArch64 带 `__DEPRECATED_AARCH64_4K_RUNTIME_GRANULARITY`，runtime 对齐粒度=4KB（0x1000），64KB 假设排除。
+- **复核纠正我此前两处错误：**
+  - B5 不成立：`EFI_MEMORY_TYPE_STATISTICS` 字段顺序是 `Special` 在前、`Runtime` 在后（MemoryBin.h:16-24）。Runtime=TRUE 的类型只有 **5 RuntimeServicesCode、6 RuntimeServicesData、13 PalCode**；Reserved/ACPIReclaim/ACPINVS/Unaccepted 均为 Runtime=FALSE，不进 EBS 对齐检查。
+  - B7 不成立：`Print()` 走 UefiLib `InternalPrint`(UefiLibPrint.c:65-86)，`AllocatePool((PcdUefiLibMaxPrintBufferSize+1)*2)`=642B(0x282，Pcd 默认 320) → `OutputString` → `FreePool`。池页增长/回收经 `CoreAllocatePoolPages→CoreConvertPages→CoreAddRange` 会 `mMemoryMapKey+=1`。BasePrintLib 只提供格式化，不等价于零分配。
+- 根因判断（branch a，高度可信、运行时尚未闭环）：fw28 在最后一次 `GetMemoryMap` 与 `ExitBootServices` 之间插入的诊断 `Print`（及 fw29 遍历块的多次 Print）属于引导服务调用，可能改变内存映射、抬高 MapKey，导致传入 Key 与内部 `mMemoryMapKey` 失配。屏上 Key AA4→AB0→ABC 每拍 +0xC 与该机制吻合，但未抓取 EBS 入口时的内部 Key 做闭环。
+- 另一独立隐患：EBS 成功后 Mu 已置 `gBS=NULL`/`ConOut=NULL`(DxeMain.c:841-858)，此时再 `Print` 会走失效服务；故 EBS 后也不得用 `Print`/`DiagDraw`（后者内部 `gBS->LocateProtocol`，约 1461 行），需要阶段标记时用 EntryDiag2.S 的纯 framebuffer 例程。
+- 上游映射重标（DescribeInputs/ReleaseOutsidePayload/OutsideRangesEx/DescribeWindow）改的是调用方持有的 Map buffer；`CoreTerminateMemoryMap` 只收 MapKey、遍历内部 `gMemoryMap`，两者不相干，搬回重标逻辑不能修复 MapKey 失配。
+- 屏照读数订正（以代码反算为准）：Args=`0x8C8874000`（`ALIGN_VALUE(Address+Kernel.End-Kernel.Base,16KB)`；Address 0x8C0004000 + 0x08870000），Owned=`0x180000000`(6GiB，非 0x1800000000)，Height=2670；此前 0x8CCB74000/0x1800000000/2678 为点阵误读。
+- **处置（已落到本机树）**：退出循环还原为基线 2f660c5 语义——临界区零引导服务调用，移除 `memmap ok`/`memmap failed`/`ExitBootServices status` 三处诊断 Print、整段 runtime 遍历块；错误分支直接 `goto Fail`/`CpuDeadLoop`。DarwinBoot.c 剩余未提交 diff 仅业务改动：FILESET 两层解析、256MB 读限幅、LateBridge extent 校验上移。
+- 待上机区分：还原后若 EBS 通过 → DarwinEnter → 进 XNU，则本轮 EBS 报错确由诊断过程引入；若仍三拍码 2，再回 branch(b) 或排查 Key 失配的其他来源。**注意 fw27 的静默停顿可能是 EBS 成功之后的另一故障**（缓存/MMU/异常向量/XNU 入口），不要与本轮 EBS 报错混为一谈。

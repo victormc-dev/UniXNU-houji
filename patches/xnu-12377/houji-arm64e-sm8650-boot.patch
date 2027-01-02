@@ -1,6 +1,5 @@
 # houji-arm64e-sm8650-boot.patch
-# SM8650 早期 boot：include caches_internal.h + cpu_ttep PoC flush
-
+# SM8650 早期 boot：caches_internal include/PoC flush + sleep hook + segTEXTB 去 HINT；assert 段名落 __DATA,__assert
 diff --git a/osfmk/arm64/arm_vm_init.c b/osfmk/arm64/arm_vm_init.c
 index 756af521..57d4ef2a 100644
 --- a/osfmk/arm64/arm_vm_init.c
@@ -21,3 +20,39 @@ index 756af521..57d4ef2a 100644
  	bzero(cpu_tte, ARM_PGBYTES);
  	avail_end = gPhysBase + mem_size;
  	assert(!(avail_end & PAGE_MASK));
+
+diff --git a/osfmk/arm64/arm_vm_init.c b/osfmk/arm64/arm_vm_init.c
+index f603274..9418e3b 100644
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -52,6 +52,8 @@
+ 
+ #include <san/kasan.h>
+ 
++void (*arm64_platform_sleep_hook)(boolean_t boot_cpu) = NULL;
++
+ #if __ARM_KERNEL_PROTECT__
+ /*
+  * If we want to support __ARM_KERNEL_PROTECT__, we need a sufficient amount of
+@@ -1767,7 +1769,7 @@ noAuxKC:
+ 	 *
+ 	 * TEXT segment contains mach headers and other non-executable data. This will become RONX later.
+ 	 */
+-	arm_vm_page_granular_RNX(segTEXTB, segSizeTEXT, ARM64_GRANULE_ALLOW_BLOCK | ARM64_GRANULE_ALLOW_HINT);
++	arm_vm_page_granular_RNX(segTEXTB, segSizeTEXT, ARM64_GRANULE_ALLOW_BLOCK);
+ 
+ 	/* Can DATACONST start out and stay RNX?
+ 	 * NO, stuff in this segment gets modified during startup (viz. mac_policy_init()/mac_policy_list)
+diff --git a/osfmk/kern/assert.h b/osfmk/kern/assert.h
+index 4224c9d..f1d3c72 100644
+--- a/osfmk/kern/assert.h
++++ b/osfmk/kern/assert.h
+@@ -142,7 +142,7 @@ STATIC_IF_KEY_DECLARE_TRUE(mach_assert);
+ #endif /* !MACH_ASSERT && !APPLE_KEXT_ASSERTIONS */
+ 
+ #define MACH_ASSERT_TRAP_CODE       0xbffc /*  XNU_HARD_TRAP_ASSERT_FAILURE  */
+-#define MACH_ASSERT_SEGSECT         "__DATA_CONST,__assert"
++#define MACH_ASSERT_SEGSECT         "__DATA,__assert"
+ 
+ /*!
+  * @abstract

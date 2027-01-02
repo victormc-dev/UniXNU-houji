@@ -31,7 +31,7 @@
 2. **SM8650 的 macOS 27.3 内核补丁 series**：`patches/xnu-12377` 需从 sheng(SM8550) 对照 Kizashi3 的 `xnu-11417` houji 补丁移植。
 3. **`ShengPreflight` → `HoujiPreflight`**：SM8650 版预检组件不存在，需新建。
 4. **`fetch-sheng-dts.py` → `fetch-houji-dts.py`** 及 `build-gop-legacy-display-27.py` 的 DPU 10.0 适配。
-5. **实机内存（8/12/16 GiB）未确认**，`dram_size`/`owned_memory_size` 沿用 8 GiB，需按实机核验。
+5. **实机内存已实测 16 GiB**（2027-01-02 TWRP root）：`dram_size`=0x400000000，DTS 内存段同步 16 GiB；`owned_memory_size`=6 GiB 托管窗口为独立项。
 
 ## 已就位（可确定的板级事实）
 

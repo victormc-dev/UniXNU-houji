@@ -1531,8 +1531,19 @@ static IOBufferMemoryDescriptor *hostContiguous (uint32_t bytes, IOOptionBits ca
     dma->release ();
     return nullptr;
   }
-  bzero (*virt, bytes);
-  cacheCivac (*virt, bytes);
+  if (cache != 0) {
+    /* Write-combined/device memory: bzero's DC ZVA faults on non-Normal
+     * memory (Alignment Fault), so zero with volatile 64-bit stores and a
+     * barrier instead; no cache clean/invalidate applies to this mapping. */
+    volatile uint64_t *p = reinterpret_cast<volatile uint64_t *> (*virt);
+    for (uint32_t i = 0; i < bytes / sizeof (uint64_t); ++i) {
+      p[i] = 0;
+    }
+    __asm__ volatile ("dsb sy" ::: "memory");
+  } else {
+    bzero (*virt, bytes);
+    cacheCivac (*virt, bytes);
+  }
   return dma;
 }
 static void hostSlotsUpgrade (unsigned regionSlots, unsigned entries, bool wide)

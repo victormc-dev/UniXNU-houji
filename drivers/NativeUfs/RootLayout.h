@@ -114,7 +114,10 @@ static bool findRootLayout (RootLayout *layout, const char **why)
   }
   char wantedBuf[36] = {};
   bool explicitWanted = PE_parse_boot_argn ("houji-root-partition", wantedBuf, sizeof (wantedBuf) - 1) && wantedBuf[0];
-  static const char *const fallbackNames[] = { "ios18", "SHNGROOT", "unixnu", "userdata" };
+  // A device whose root image was flashed to its own GPT partition selects that partition; the
+  // sheng layout keeps the image inside userdata and is the last resort.
+  static const char *const fallbackNames[] = { "unixnu-root", "unixnu-rot", "ios18", "SHNGROOT", "unixnu", "userdata" };
+  const int fallbackCount = static_cast<int> (sizeof (fallbackNames) / sizeof (fallbackNames[0]));
   auto matchUtf16Name = [](const uint8_t *entry, const char *name) -> bool {
     unsigned c = 0;
     for (; c < 36 && name[c]; ++c) {
@@ -165,7 +168,7 @@ static bool findRootLayout (RootLayout *layout, const char **why)
         found = true;
       }
     } else {
-      for (int prio = 0; prio < 4; ++prio) {
+      for (int prio = 0; prio < fallbackCount; ++prio) {
         if (prio < bestPriority && matchUtf16Name (entry, fallbackNames[prio])) {
           bestPriority = prio;
           layout->userdataFirst = entryFirst;

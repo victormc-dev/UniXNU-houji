@@ -2,6 +2,7 @@
 # 仅保留 SM8650 板级 / 日志相关改动；4 KiB 特有、iOS 18 专属、已被主仓库覆盖的均不在此列。
 houji-amp-edge.patch
 houji-39bit-va-t0sz25.patch
+native-pac-qarma-fpac.patch
 houji-arm64e-sm8650-boot.patch
 zzyj-houji-pmap-batch-wimg-civac.patch
 houji-msgbuf-16m.patch
@@ -9,3 +10,5 @@ houji-persistent-early-log.patch
 houji-con-ring.patch
 source-storage-runtime.patch
 houji-amfi-stack-shift.patch
+houji-usb-console.patch
+houji-unattended-boot-guard.patch

@@ -39,7 +39,9 @@ SYMBOLS = {
     'houji_spmi_unlock': 'build-houji-usb.py (pending 26C5035r AppleUSBXDCI ABI)',
     'houji_rpmh_tcs2_lock': 'build-houji-usb.py (pending 26C5035r AppleUSBXDCI ABI)',
     'houji_iris33_start': 'build-houji-iris.py',
-    'arm64_platform_sleep_hook': 'ArmDTPlatform component (SM8650 sleep)',
+    # arm64_platform_sleep_hook 由上游 SM8650 boot 补丁在内核 arm_vm_init.c
+    # 定义为 NULL 函数指针变量（ArmCpu weak_import 兜底）；此处若再桩化会形成
+    # 双侧强符号 duplicate symbol 链接错误。idle 两个 hook 内核侧暂无定义，保留桩。
     'arm64_platform_idle_enter_hook': 'ArmDTPlatform component (SM8650 idle)',
     'arm64_platform_idle_resume_hook': 'ArmDTPlatform component (SM8650 idle)',
     'native_aks_call_detail': 'AppleKeyStoreState component',
