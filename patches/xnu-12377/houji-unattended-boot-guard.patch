@@ -1,0 +1,683 @@
+diff --git a/osfmk/arm64/houji_boot_guard.c b/osfmk/arm64/houji_boot_guard.c
+new file mode 100644
+index 0000000..19740bd
+--- /dev/null
++++ b/osfmk/arm64/houji_boot_guard.c
+@@ -0,0 +1,665 @@
++// SPDX-License-Identifier: MIT
++/*
++ * houji (Xiaomi 14, SM8650): unattended-run auto reset and Gunyah deadline guard.
++ *
++ * Ported from UniXNU-sheng package/BootReset.c, package/BootResetCore.h and
++ * the autoreset wiring of package/BootLog.c (STARTUP(EARLY_BOOT, ...) and the
++ * writer loop's autoreset logic).  SM8650 register facts cross-checked with
++ * uniXNU-y700-gen3 firmware DeadManLib.c and this board's uefi SharkyBootDxe.c
++ * (PMK8550 SDAM1 PPID 0x071, reboot-reason cell 0x48, 2 = bootloader/fastboot).
++ *
++ * Boot arguments (houji-neutral names; upstream sheng mapping is in README):
++ *   houji-boot-guard=1        service the Gunyah deadline guard (at most 32 s).
++ *                          When the firmware left it armed (STATUS succeeds) it
++ *                          is pinged; houji's firmware does not arm it, so the
++ *                          kernel arms it with the 30000 ms timeout (sheng's
++ *                          non-inherited branch of boot_reset_arm).
++ *   autoreset=<seconds>    from takeover: mark the PMIC SDAM reboot reason
++ *                          "bootloader" once; at <seconds> request the orderly
++ *                          reboot (autoreset-clean, uefi-unrelated, default 1,
++ *                          sheng BootLog.c:3302) and at <seconds>+40 do the
++ *                          direct SDAM mark + PSCI SYSTEM_RESET (BootLog.c:3308);
++ *                          the deadline guard pings stop at <seconds>+30 (BootLog.c:3459)
++ *   autoreset-clean=0      skip the orderly reboot, direct reset at <seconds>
++ *   houji-boot-guard-hang=<s> test hook: spin at <s> s, deadline guard bites
++ */
++#include <kern/clock.h>
++#include <kern/misc_protos.h>
++#include <kern/sched.h>
++#include <kern/startup.h>
++#include <kern/thread.h>
++#include <mach/mach_time.h>
++#include <machine/machine_routines.h>
++#include <pexpert/pexpert.h>
++#include <IOKit/IOPlatformExpert.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <string.h>
++
++extern vm_offset_t ml_io_map_unmappable(vm_offset_t phys_addr, vm_size_t size, uint32_t flags);
++extern void ml_io_unmap(vm_offset_t addr, vm_size_t sz);
++extern int reboot_kernel(int howto, char *message);
++/* From houji-usb-console.patch; flushes the CDC ACM ring before PSCI reset. */
++extern void houji_usb_console_panic_drain(void);
++
++/* Gunyah deadline guard SMC functions (sheng BootResetCore.h:26-28). */
++#define HJ_BG_CONTROL          0x86000005ULL
++#define HJ_BG_STATUS           0x86000006ULL
++#define HJ_BG_PING             0x86000007ULL
++#define HJ_BG_SET_TIME         0x86000008ULL
++#define HJ_BG_DISABLE          2U
++#define HJ_BG_ENABLE           3U
++#define HJ_BG_TIMEOUT_MS       30000U
++#define HJ_BG_PERIOD_S         10U
++
++/* PSCI (sheng BootPower.h:6). */
++#define HJ_PSCI_SYSTEM_OFF      0x84000008ULL
++#define HJ_PSCI_SYSTEM_RESET    0x84000009ULL
++
++/* PMK8550 SPMI arbiter v7 and SDAM1 (sheng BootReset.c:17, BootResetCore.h:13-24). */
++#define HJ_SPMI_CORE            0x0C400000ULL
++#define HJ_SPMI_CORE_SIZE       0x3000ULL
++#define HJ_SPMI_OBSRVR          0x0C440000ULL
++#define HJ_SPMI_CHNLS           0x0C500000ULL
++#define HJ_SPMI_CNFG            0x0C42D000ULL
++#define HJ_SPMI_CNFG_SIZE       0x4000ULL
++#define HJ_SPMI_EE              0U
++#define HJ_SPMI_VERSION_MIN     0x70000000U
++#define HJ_SPMI_VERSION_END     0x80000000U
++#define HJ_SPMI_FEATURES        0x04U
++#define HJ_SPMI_APID_MASK       0x7FFU
++#define HJ_SPMI_APID_MAX        1024U
++#define HJ_SPMI_APID_MAP        0x2000U
++#define HJ_SPMI_OWNER_MASK      0x7U
++#define HJ_SPMI_OBS_EE_STRIDE   0x8000U
++#define HJ_SPMI_OBS_APID_STRIDE 0x20U
++#define HJ_SPMI_CHNL_STRIDE     0x1000U
++#define HJ_SPMI_CMD             0x00U
++#define HJ_SPMI_STATUS          0x08U
++#define HJ_SPMI_WDATA0          0x10U
++#define HJ_SPMI_RDATA0          0x18U
++#define HJ_SPMI_OP_EXT_WRITEL   0U
++#define HJ_SPMI_OP_EXT_READL    1U
++#define HJ_SPMI_STATUS_DONE     1U
++#define HJ_SPMI_STATUS_ERRORS   0xEU
++#define HJ_SPMI_POLLS           100000U
++
++#define HJ_SDAM_PPID            0x071U
++#define HJ_SDAM_TYPE_REG        0x04U
++#define HJ_SDAM_SUBTYPE_REG     0x05U
++#define HJ_SDAM_TYPE            0x2EU
++#define HJ_SDAM_SUBTYPE         0x01U
++#define HJ_SDAM_REBOOT_CELL     0x48U
++#define HJ_SDAM_REBOOT_KEEP     0x01U
++#define HJ_SDAM_REBOOT_MASK     0xFEU
++#define HJ_SDAM_REBOOT_SHIFT    1U
++#define HJ_SDAM_REBOOT_BOOTLOADER 2U
++
++/* ---- SMC ------------------------------------------------------------------ */
++
++static int32_t
++hj_smc(uint64_t function, uint64_t arg1, uint64_t arg2, uint64_t *out2)
++{
++	register uint64_t x0 __asm__("x0") = function;
++	register uint64_t x1 __asm__("x1") = arg1;
++	register uint64_t x2 __asm__("x2") = arg2;
++	register uint64_t x3 __asm__("x3") = 0;
++
++	__asm__ volatile ("smc #0"
++	    : "+r" (x0), "+r" (x1), "+r" (x2), "+r" (x3)
++	    :
++	    : "memory", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16",
++	    "x17");
++	if (out2 != NULL) {
++		*out2 = x2;
++	}
++	return (int32_t)(uint32_t)x0;
++}
++
++/* ---- time ----------------------------------------------------------------- */
++
++static uint32_t
++hj_seconds_since(uint64_t start)
++{
++	uint64_t nanoseconds = 0;
++
++	absolutetime_to_nanoseconds(mach_absolute_time() - start, &nanoseconds);
++	return (uint32_t)(nanoseconds / NSEC_PER_SEC);
++}
++
++static uint64_t
++hj_abs_at(uint64_t start, uint32_t seconds)
++{
++	uint64_t interval = 0;
++
++	nanoseconds_to_absolutetime((uint64_t)seconds * NSEC_PER_SEC, &interval);
++	return start + interval;
++}
++
++static bool
++hj_arg(const char *name, uint32_t *value)
++{
++	uint32_t v = 0;
++
++	if (!PE_parse_boot_argn(name, &v, sizeof(v))) {
++		return false;
++	}
++	*value = v;
++	return true;
++}
++
++/* ---- PMIC SDAM1 reboot reason (sheng BootReset.c:67-143, BootResetCore.h) --- */
++
++struct hj_arbiter {
++	volatile uint32_t *core;   /* 0x3000 bytes */
++	volatile uint32_t *cnfg;   /* 0x4000 bytes */
++	uint32_t ee;
++};
++
++struct hj_sdam {
++	struct hj_arbiter a;
++	volatile uint32_t *core_map, *cnfg_map, *obs, *chn;
++	uint64_t core_size, cnfg_size, obs_size, chn_size;
++	uint32_t version, apids;
++	int apid, owner, find;
++};
++
++static uint64_t
++hj_page_round(uint64_t size)
++{
++	const uint64_t mask = (uint64_t)PAGE_SIZE - 1ULL;
++
++	return (size + mask) & ~mask;
++}
++
++static uint32_t
++hj_spmi_cmd(uint32_t op, uint8_t byte_addr, uint32_t bc)
++{
++	return (op << 27) | ((uint32_t)byte_addr << 4) | (bc & 7U);
++}
++
++static int
++hj_arbiter_find(struct hj_arbiter *a, struct hj_sdam *m)
++{
++	uint32_t i;
++
++	m->version = a->core[0];
++	m->apids = a->core[HJ_SPMI_FEATURES / 4] & HJ_SPMI_APID_MASK;
++	m->apid = -1;
++	m->owner = -1;
++	if (m->version < HJ_SPMI_VERSION_MIN || m->version >= HJ_SPMI_VERSION_END) {
++		return 1;
++	}
++	if (m->apids == 0 || m->apids > HJ_SPMI_APID_MAX) {
++		return 2;
++	}
++	for (i = 0; i < m->apids; i++) {
++		uint32_t map = a->core[(HJ_SPMI_APID_MAP + 4U * i) / 4];
++		if (map == 0 || ((map >> 8) & 0xFFFU) != HJ_SDAM_PPID) {
++			continue;
++		}
++		int owner = (int)(a->cnfg[(4U * i) / 4] & HJ_SPMI_OWNER_MASK);
++		if (m->apid < 0 || owner == (int)a->ee) {
++			m->apid = (int)i;
++			m->owner = owner;
++		}
++	}
++	return m->apid < 0 ? 3 : 0;
++}
++
++static int
++hj_spmi_wait(volatile uint32_t *base)
++{
++	unsigned n;
++
++	for (n = 0; n < HJ_SPMI_POLLS; n++) {
++		uint32_t status = base[HJ_SPMI_STATUS / 4];
++		if (status & HJ_SPMI_STATUS_DONE) {
++			return (status & HJ_SPMI_STATUS_ERRORS) ? 2 : 0;
++		}
++	}
++	return 1;
++}
++
++static int
++hj_spmi_read8(struct hj_sdam *m, uint8_t off, uint8_t *value)
++{
++	volatile uint32_t *ch = m->obs + (HJ_SPMI_OBS_EE_STRIDE * m->a.ee + HJ_SPMI_OBS_APID_STRIDE * (uint32_t)m->apid) / 4;
++	int rc;
++
++	ch[HJ_SPMI_CMD / 4] = hj_spmi_cmd(HJ_SPMI_OP_EXT_READL, off, 0);
++	rc = hj_spmi_wait(ch);
++	if (rc) {
++		return rc;
++	}
++	*value = (uint8_t)ch[HJ_SPMI_RDATA0 / 4];
++	return 0;
++}
++
++static int
++hj_spmi_write8(struct hj_sdam *m, uint8_t off, uint8_t value)
++{
++	volatile uint32_t *ch = m->chn + (HJ_SPMI_CHNL_STRIDE * (uint32_t)m->apid) / 4;
++
++	ch[HJ_SPMI_WDATA0 / 4] = value;
++	ch[HJ_SPMI_CMD / 4] = hj_spmi_cmd(HJ_SPMI_OP_EXT_WRITEL, off, 0);
++	return hj_spmi_wait(ch);
++}
++
++static int
++hj_sdam_open(struct hj_sdam *m, bool want_write)
++{
++	const uint64_t mask = (uint64_t)PAGE_SIZE - 1ULL;
++	const uint64_t cnfg_off = HJ_SPMI_CNFG & mask;
++	const uint64_t cnfg_base = HJ_SPMI_CNFG & ~mask;
++
++	memset(m, 0, sizeof(*m));
++	m->find = -1;
++	m->a.ee = HJ_SPMI_EE;
++	m->core_size = hj_page_round(HJ_SPMI_CORE_SIZE);
++	m->cnfg_size = hj_page_round(cnfg_off + HJ_SPMI_CNFG_SIZE);
++	m->core_map = (volatile uint32_t *)(uintptr_t)ml_io_map_unmappable(HJ_SPMI_CORE, m->core_size, 7);
++	if (!m->core_map) {
++		return 1;
++	}
++	m->cnfg_map = (volatile uint32_t *)(uintptr_t)ml_io_map_unmappable(cnfg_base, m->cnfg_size, 7);
++	if (!m->cnfg_map) {
++		return 1;
++	}
++	m->a.core = m->core_map;
++	m->a.cnfg = m->cnfg_map + (cnfg_off / sizeof(uint32_t));
++	m->find = hj_arbiter_find(&m->a, m);
++	if (m->find) {
++		return 2;
++	}
++	m->obs_size = hj_page_round((uint64_t)HJ_SPMI_OBS_APID_STRIDE * (uint64_t)(m->apid + 1));
++	m->obs = (volatile uint32_t *)(uintptr_t)ml_io_map_unmappable(HJ_SPMI_OBSRVR, m->obs_size, 7);
++	if (!m->obs) {
++		return 3;
++	}
++	if (want_write) {
++		m->chn_size = hj_page_round((uint64_t)HJ_SPMI_CHNL_STRIDE * (uint64_t)(m->apid + 1));
++		m->chn = (volatile uint32_t *)(uintptr_t)ml_io_map_unmappable(HJ_SPMI_CHNLS, m->chn_size, 7);
++		if (!m->chn) {
++			return 4;
++		}
++	}
++	return 0;
++}
++
++static void
++hj_sdam_close(struct hj_sdam *m)
++{
++	if (m->core_map) {
++		ml_io_unmap((vm_offset_t)m->core_map, (vm_size_t)m->core_size);
++	}
++	if (m->cnfg_map) {
++		ml_io_unmap((vm_offset_t)m->cnfg_map, (vm_size_t)m->cnfg_size);
++	}
++	if (m->obs) {
++		ml_io_unmap((vm_offset_t)m->obs, (vm_size_t)m->obs_size);
++	}
++	if (m->chn) {
++		ml_io_unmap((vm_offset_t)m->chn, (vm_size_t)m->chn_size);
++	}
++	memset(m, 0, sizeof(*m));
++}
++
++/* Fills text; returns 0 when the reboot-reason cell can be written. */
++static int
++hj_sdam_probe(char *text, unsigned cap)
++{
++	struct hj_sdam m;
++	uint8_t cell = 0xff, type = 0, subtype = 0;
++	int open_rc = hj_sdam_open(&m, false);
++	int read_rc = -1, type_rc = -1, sub_rc = -1;
++
++	if (!open_rc) {
++		read_rc = hj_spmi_read8(&m, HJ_SDAM_REBOOT_CELL, &cell);
++		type_rc = hj_spmi_read8(&m, HJ_SDAM_TYPE_REG, &type);
++		sub_rc = hj_spmi_read8(&m, HJ_SDAM_SUBTYPE_REG, &subtype);
++	}
++	const int writable = !open_rc && !read_rc && (m.find == 0) && ((uint32_t)m.owner == m.a.ee) &&
++	    type_rc == 0 && sub_rc == 0 && type == HJ_SDAM_TYPE && subtype == HJ_SDAM_SUBTYPE;
++	snprintf(text, cap, "spmi v%08x apids=%u open=%d find=%d apid=%d owner=%d cell=%02x read=%d type=%02x/%02x ok=%d",
++	    open_rc ? 0U : m.version, open_rc ? 0U : m.apids, open_rc, m.find, m.find ? -1 : m.apid,
++	    m.find ? -1 : m.owner, cell, read_rc, type, subtype, writable);
++	if (!open_rc) {
++		hj_sdam_close(&m);
++	}
++	return writable ? 0 : 1;
++}
++
++/* Writes "bootloader" into SDAM1 0x48 bits 7:1, keeps bit 0, reads it back. */
++static int
++hj_sdam_mark(char *text, unsigned cap)
++{
++	struct hj_sdam m;
++	uint8_t before = 0xff, after = 0xff, next;
++	int rc = hj_sdam_open(&m, true);
++	int wrc;
++
++	if (rc) {
++		snprintf(text, cap, "open=%d find=%d", rc, m.find);
++		hj_sdam_close(&m);
++		return rc;
++	}
++	if ((uint32_t)m.owner != m.a.ee) {
++		snprintf(text, cap, "apid %d owned by EE %d", m.apid, m.owner);
++		hj_sdam_close(&m);
++		return 5;
++	}
++	rc = hj_spmi_read8(&m, HJ_SDAM_REBOOT_CELL, &before);
++	if (rc) {
++		snprintf(text, cap, "read %d", rc);
++		hj_sdam_close(&m);
++		return 10 + rc;
++	}
++	next = (uint8_t)((before & ~HJ_SDAM_REBOOT_MASK) | (HJ_SDAM_REBOOT_BOOTLOADER << HJ_SDAM_REBOOT_SHIFT));
++	wrc = hj_spmi_write8(&m, HJ_SDAM_REBOOT_CELL, next);
++	if (wrc) {
++		snprintf(text, cap, "cell %02x write %d", before, wrc);
++		hj_sdam_close(&m);
++		return 20 + wrc;
++	}
++	rc = hj_spmi_read8(&m, HJ_SDAM_REBOOT_CELL, &after);
++	snprintf(text, cap, "cell %02x -> %02x (want %02x) read=%d", before, after, next, rc);
++	hj_sdam_close(&m);
++	if (rc) {
++		return 30 + rc;
++	}
++	return after == next ? 0 : 40;
++}
++
++/* ---- reset paths ---------------------------------------------------------- */
++
++static int
++hj_platform_halt_restart(unsigned int type)
++{
++	switch (type) {
++	case kPEHaltCPU:
++	case kPEUPSDelayHaltCPU:
++		printf("HOUJI-BG: platform off (type %u)\n", type);
++		(void)hj_smc(HJ_PSCI_SYSTEM_OFF, 0, 0, NULL);
++		return -1;
++	case kPERestartCPU:
++	case kPEPanicRestartCPU:
++	case kPEPanicRestartCPUNoCallouts:
++		printf("HOUJI-BG: platform reset (type %u)\n", type);
++		/* The panic path's drain ran before PEHaltRestart, so flush this line too. */
++		houji_usb_console_panic_drain();
++		(void)hj_smc(HJ_PSCI_SYSTEM_RESET, 0, 0, NULL);
++		return -1;
++	case kPEPanicSync:
++	case kPEPagingOff:
++	case kPEPanicBegin:
++	case kPEPanicEnd:
++	case kPEPanicDiagnosticsDone:
++	case kPEPanicDiagnosticsInProgress:
++		return 0;
++	default:
++		return -1;
++	}
++}
++
++static void
++hj_install_platform(void)
++{
++	int (*expected)(unsigned int) = NULL;
++	int installed = __atomic_compare_exchange_n(&PE_halt_restart, &expected,
++	    hj_platform_halt_restart, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
++
++	printf("HOUJI-BG: platform halt/restart handler %s\n", installed ? "installed" : "retained");
++}
++
++/* Writes the cell "bootloader" and verifies it, then PSCI SYSTEM_RESET. */
++static int
++hj_reset_to_bootloader(char *text, unsigned cap)
++{
++	int rc = hj_sdam_mark(text, cap);
++
++	if (rc) {
++		return rc;
++	}
++	(void)hj_smc(HJ_PSCI_SYSTEM_RESET, 0, 0, NULL);
++	return 99;   /* SYSTEM_RESET returned */
++}
++
++/* ---- Gunyah deadline guard (sheng BootReset.c:145-226, y700 DeadManLib.c) ------------- */
++
++static uint32_t hj_bg_deadline;   /* seconds after takeover; 0 = ping forever */
++static uint32_t hj_bg_hang;       /* test hook: seconds after takeover */
++static uint64_t hj_bg_start;
++static bool hj_autoreset_done;
++
++static void
++hj_bg_thread(__unused void *param, __unused wait_result_t wr)
++{
++	uint64_t start = hj_bg_start;
++	uint32_t deadline = hj_bg_deadline;
++	uint32_t hang = hj_bg_hang;
++	uint32_t pings = 0;
++
++	thread_set_thread_name(current_thread(), "houji_boot_guard");
++
++	for (;;) {
++		uint32_t seconds = hj_seconds_since(start);
++		uint32_t next;
++		int32_t result, status;
++		uint64_t since = 0;
++
++		if (deadline != 0 && seconds >= deadline) {
++			break;
++		}
++		status = hj_smc(HJ_BG_STATUS, 0, 0, &since);
++		if (hang != 0 && seconds >= hang) {
++			printf("HOUJI-BG: hang test at %u s after %u pings; status %d, since %llu ms\n",
++			    seconds, pings, status, (unsigned long long)since);
++			delay_for_interval(1, NSEC_PER_SEC);
++			(void)ml_set_interrupts_enabled(FALSE);
++			for (;;) {
++			}
++		}
++		result = hj_smc(HJ_BG_PING, 0, 0, NULL);
++		pings++;
++		if (seconds < 60 || (seconds % 60) < HJ_BG_PERIOD_S) {
++			printf("HOUJI-BG: status %d since %llu ms; ping %u at %u s, result %d\n",
++			    status, (unsigned long long)since, pings, seconds, result);
++		}
++		next = seconds - seconds % HJ_BG_PERIOD_S + HJ_BG_PERIOD_S;
++		if (hang != 0 && hang > seconds && hang < next) {
++			next = hang;
++		}
++		clock_delay_until(hj_abs_at(start, next));
++	}
++	printf("HOUJI-BG: ping deadline %u s reached after %u pings; the deadline guard bites within %u s\n",
++	    deadline, pings, HJ_BG_TIMEOUT_MS / 1000);
++}
++
++static bool
++hj_bg_configure(void)
++{
++	int32_t result;
++
++	result = hj_smc(HJ_BG_CONTROL, HJ_BG_DISABLE, 0, NULL);
++	if (result != 0) {
++		printf("HOUJI-BG: deadline guard disable returned %d\n", result);
++		return false;
++	}
++	result = hj_smc(HJ_BG_SET_TIME, HJ_BG_TIMEOUT_MS, HJ_BG_TIMEOUT_MS, NULL);
++	if (result != 0) {
++		printf("HOUJI-BG: deadline guard set-time %u ms returned %d\n", HJ_BG_TIMEOUT_MS, result);
++		return false;
++	}
++	result = hj_smc(HJ_BG_CONTROL, HJ_BG_ENABLE, 0, NULL);
++	if (result != 0) {
++		printf("HOUJI-BG: deadline guard enable returned %d\n", result);
++		return false;
++	}
++	return true;
++}
++
++static void
++hj_start_bg(uint32_t deadline, uint32_t hang)
++{
++	thread_t thread = NULL;
++
++	hj_bg_start = mach_absolute_time();
++	hj_bg_deadline = deadline;
++	hj_bg_hang = hang;
++	if (kernel_thread_start_priority(hj_bg_thread, NULL, MAXPRI_KERNEL, &thread) != KERN_SUCCESS) {
++		printf("HOUJI-BG: no deadline guard service thread; the deadline guard bites within %u s\n",
++		    HJ_BG_TIMEOUT_MS / 1000);
++		return;
++	}
++	thread_deallocate(thread);
++	printf("HOUJI-BG: deadline guard serviced every %u s; pings stop at %s%u s\n",
++	    HJ_BG_PERIOD_S, deadline == 0 ? "never (deadline 0)" : "deadline ", deadline);
++}
++
++/* ---- autoreset (sheng BootLog.c:3139-3162, 3290-3315) --------------------- */
++
++static uint32_t hj_reset_deadline;
++static bool hj_reset_clean;
++static bool hj_reset_writable;
++static uint64_t hj_reset_start;
++
++static void
++hj_orderly_reboot_thread(__unused void *param, __unused wait_result_t wr)
++{
++	thread_set_thread_name(current_thread(), "houji_autoreset_reboot");
++	printf("HOUJI-BG: autoreset: orderly reboot through reboot_kernel\n");
++	(void)reboot_kernel(0 /* RB_AUTOBOOT */, (char *)"autoreset");
++	printf("HOUJI-BG: autoreset: reboot_kernel returned\n");
++}
++
++static void
++hj_autoreset_thread(__unused void *param, __unused wait_result_t wr)
++{
++	uint32_t deadline = hj_reset_deadline;
++	bool clean = hj_reset_clean;
++	uint64_t start = hj_reset_start;
++	char text[120];
++	int rc;
++
++	thread_set_thread_name(current_thread(), "houji_autoreset");
++	clock_delay_until(hj_abs_at(start, deadline));
++	printf("HOUJI-BG: autoreset: %u s deadline reached\n", deadline);
++	if (!hj_reset_writable) {
++		printf("HOUJI-BG: autoreset skipped: the probe found no writable SDAM cell\n");
++		return;
++	}
++	if (clean) {
++		thread_t thread = NULL;
++		if (kernel_thread_start(hj_orderly_reboot_thread, NULL, &thread) == KERN_SUCCESS) {
++			thread_deallocate(thread);
++		}
++		clock_delay_until(hj_abs_at(start, deadline + 40));
++		printf("HOUJI-BG: autoreset: still up 40 s after the orderly reboot request; direct reset\n");
++	}
++	rc = hj_reset_to_bootloader(text, sizeof(text));
++	printf("HOUJI-BG: autoreset: %s (returned %d)\n", text, rc);
++}
++
++/* ---- startup hooks -------------------------------------------------------- */
++
++static bool hj_early; static int32_t hj_early_status; static uint64_t hj_early_since;
++
++__startup_func
++static void
++hj_bg_early_ping(void)
++{
++	uint32_t inherited = 0, deadline = 0;
++
++	if (!hj_arg("houji-boot-guard", &inherited) || inherited != 1) {
++		return;
++	}
++	if (!hj_arg("autoreset", &deadline)) {
++		return;
++	}
++	hj_early = true;
++	hj_early_status = hj_smc(HJ_BG_STATUS, 0, 0, &hj_early_since);
++	if (hj_early_status == 0) {
++		(void)hj_smc(HJ_BG_PING, 0, 0, NULL);
++	}
++}
++STARTUP(TUNABLES, STARTUP_RANK_LAST, hj_bg_early_ping);
++
++__startup_func
++static void
++hj_takeover(void)
++{
++	uint32_t inherited = 0, deadline = 0, clean = 1, hang = 0;
++	bool has_uw, has_auto;
++	char text[160];
++	uint64_t since = 0;
++	int32_t status;
++	bool bg_ok = false;
++
++	if (hj_autoreset_done) {
++		return;
++	}
++	hj_autoreset_done = true;
++	has_uw = hj_arg("houji-boot-guard", &inherited) && inherited == 1;
++	has_auto = hj_arg("autoreset", &deadline) && deadline != 0;
++	if (!has_uw && !has_auto) {
++		return;
++	}
++	if (hj_arg("autoreset-clean", &clean)) {
++		clean = clean != 0;
++	}
++	hj_install_platform();
++
++	/* The reboot-reason cell: every later reset lands in fastboot.
++	 * hj_sdam_probe() returns 0 when writable (C convention), while text ok=1. */
++	int writable = hj_sdam_probe(text, sizeof(text));
++	printf("HOUJI-BG: sdam probe: %s\n", text);
++	if (writable) {
++		printf("HOUJI-BG: reboot reason mark skipped: the SDAM cell is not writable\n");
++	} else if (has_auto) {
++		char mark[120];
++		int rc = hj_sdam_mark(mark, sizeof(mark));
++		printf("HOUJI-BG: reboot reason mark: %s rc=%d\n", mark, rc);
++	}
++
++	/* The Gunyah deadline guard: take over what the firmware armed, or arm it here. */
++	status = hj_smc(HJ_BG_STATUS, 0, 0, &since);
++	printf("HOUJI-BG: deadline guard status %d, last ping %llu ms, early ping %s (%d, %llu ms)\n",
++	    status, (unsigned long long)since, hj_early ? (hj_early_status == 0 ? "sent" : "skipped") : "not attempted",
++	    hj_early_status, (unsigned long long)(hj_early ? hj_early_since : 0));
++	if (status == 0) {
++		if (has_uw) {
++			int32_t result = hj_smc(HJ_BG_PING, 0, 0, NULL);
++			printf("HOUJI-BG: inherited deadline guard pinged, result %d\n", result);
++			bg_ok = result == 0;
++		} else {
++			bg_ok = hj_bg_configure();
++		}
++	} else {
++		printf("HOUJI-BG: firmware did not arm the deadline guard; arming it from the kernel (%u ms)\n",
++		    HJ_BG_TIMEOUT_MS);
++		bg_ok = hj_bg_configure();
++	}
++	if (bg_ok) {
++		if (has_auto) {
++			(void)hj_arg("houji-boot-guard-hang", &hang);
++		}
++		hj_start_bg(has_auto ? deadline + 30 : 0, hang);
++	} else {
++		printf("HOUJI-BG: deadline guard unavailable; autoreset relies on the timer thread\n");
++	}
++	if (has_auto) {
++		thread_t thread = NULL;
++		hj_reset_writable = writable == 0;
++		hj_reset_clean = clean;
++		hj_reset_deadline = deadline;
++		hj_reset_start = mach_absolute_time();
++		if (kernel_thread_start_priority(hj_autoreset_thread, NULL, MAXPRI_KERNEL, &thread) == KERN_SUCCESS) {
++			thread_deallocate(thread);
++			printf("HOUJI-BG: autoreset armed: %u s, clean=%d, writable=%d\n", deadline, clean, hj_reset_writable);
++		} else {
++			printf("HOUJI-BG: no autoreset thread; the deadline guard deadline remains\n");
++		}
++	}
++}
++STARTUP(EARLY_BOOT, STARTUP_RANK_FIRST, hj_takeover);
+
+diff --git a/osfmk/conf/files.arm64 b/osfmk/conf/files.arm64
+--- a/osfmk/conf/files.arm64
++++ b/osfmk/conf/files.arm64
+@@ -121,6 +121,7 @@ osfmk/arm64/sme.c		standard
+ osfmk/arm64/static_if.c	standard
+ osfmk/arm64/corecrypto/sha256_compress_arm64.s	standard
+ osfmk/arm64/x86_64_compat.c	standard
+ osfmk/arm64/houji_usb_console.c	standard
++osfmk/arm64/houji_boot_guard.c	standard
+ 
+ osfmk/arm/counter.c	standard

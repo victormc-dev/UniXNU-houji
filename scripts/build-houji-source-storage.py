@@ -192,6 +192,22 @@ OSDefineOperatorMethods(IOBlockStorageDevice)
         "-I", str(keystore_dir),
         "-I", str(ROOT / ".cache/xnu-work/osfmk"),
     ]
+    # The prebuilt macOS IOStorageFamily kext (26C5035r) was compiled with
+    # TARGET_OS_OSX=1, so its IOBlockStorageDevice vtable carries four extra slots
+    # (doLockUnlockMedia / reportLockability / reportPollRequirements / doDiscard)
+    # that this legacy IOStorageFamily source guards with #if TARGET_OS_OSX.
+    # Without them every later slot shifts by -0x18, so
+    # IOBlockStorageDriver::handleStart blends reportRemovability's discriminator
+    # (0xa1c8) onto the wrong slot and the IA-key ptrauth auth fails at pc
+    # ...aeb9808. Unguard them in the storage family sources only: defining
+    # TARGET_OS_OSX globally would also change how this TU sees unrelated kernel
+    # classes (IOMemoryDescriptor &c) and desynchronise them from com.apple.kernel.
+    for path in (storage_inc / "IOKit/storage/IOBlockStorageDevice.h", ioblock_gen):
+        text = path.read_text()
+        patched = text.replace("#if TARGET_OS_OSX", "#if 1 /* TARGET_OS_OSX ABI */")
+        if patched != text:
+            path.write_text(patched)
+            print(f"STORAGE ABI: unguarded TARGET_OS_OSX virtuals in {path.name}")
     extra = ["-DNATIVE_UFS_ROOT_PUBLICATION=1"]
 
     objcopy = find_objcopy()
